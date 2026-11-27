@@ -2970,6 +2970,22 @@ export default function ProcurementPanel() {
                     <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-indigo-500 mt-0.5 shrink-0"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                     <span>Penentuan zona ini akan muncul di BAHP. Tidak ada pembatasan/lock nominal ongkir. Ongkir disesuaikan dengan kesepakatan final Pejabat Pengadaan dan Penyedia berdasarakn zona yang dipilih.</span>
                   </p>
+                  <label className="mt-3 flex items-start gap-2.5 bg-white border border-indigo-200 rounded-xl p-3 cursor-pointer select-none hover:border-indigo-400 transition-all">
+                    <input
+                      type="checkbox"
+                      checked={docSettings.prioritizeNearestVendor !== false}
+                      onChange={(e) => {
+                        const next = { ...docSettings, prioritizeNearestVendor: e.target.checked };
+                        setDocSettings(next);
+                        localStorage.setItem('pbj_doc_settings', JSON.stringify(next));
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-indigo-600 shrink-0"
+                    />
+                    <div className="text-[11px] leading-snug">
+                      <span className="font-bold text-indigo-800 block">Justifikasi Prioritas Lokasi Terdekat (Saat Harga Setara)</span>
+                      <span className="text-[10px] text-slate-500">Apabila terdapat pembanding dengan harga dan spesifikasi setara, penyedia terpilih diprioritaskan karena jarak lokasi terdekat (efisiensi respon, garansi, &amp; pengiriman).</span>
+                    </div>
+                  </label>
                 </div>
 
                 {/* ═══════════════════════════════════════════════════════════ */}

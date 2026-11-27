@@ -1767,13 +1767,16 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
 
         {/* BAB IV BARANG */}
         <div className="font-bold uppercase mt-8 mb-2 text-center">BAB IV. RENCANA METODE PEMILIHAN PENYEDIA E-PURCHASING</div>
-        <p className="indent-8 mb-4 text-justify">
+        <p className="indent-8 mb-3 text-justify">
           Metode pemilihan penyedia ditetapkan menggunakan: <strong>{
             (dppSpecs.metodePemilihan || 'Negosiasi Harga')
               .replace(/^dilakukan\s+melalui\s+metode\s+/i, '')
               .replace(/\.+$/, '')
               .trim()
           }</strong>.
+        </p>
+        <p className="indent-8 mb-4 text-justify">
+          <strong>Kriteria Prioritas Jarak/Lokasi:</strong> Apabila dalam penelusuran e-Katalog LKPP atau survei pasar terdapat dua atau lebih penyedia dengan spesifikasi setara dan penawaran harga yang sama/kompetitif, Pejabat Pengadaan memprioritaskan penyedia yang berlokasi terdekat dengan kantor satuan kerja guna efisiensi waktu respon, kemudahan klaim garansi/purna jual, serta meminimalkan biaya dan risiko pengiriman.
         </p>
 
         {/* BAB V BARANG */}

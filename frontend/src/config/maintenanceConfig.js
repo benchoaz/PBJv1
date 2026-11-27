@@ -109,6 +109,7 @@ export const MAINTENANCE_TYPES = [
     defaultSpesifikasiLayanan: `1. Jadwal dan Waktu Pelaksanaan:
    - Pelaksanaan pekerjaan selama {waktuPelaksanaanHari} hari kalender terhitung sejak SPMK/Surat Pesanan.
    - Pekerjaan di area publik/pelayanan wajib dikoordinasikan agar tidak mengganggu operasional pelayanan kepada masyarakat.
+   - Prioritas Lokasi Penyedia: Apabila terdapat lebih dari satu penyedia dengan harga dan kualifikasi setara, diutamakan penyedia berdomisili/lokasi terdekat dari satuan kerja untuk mempercepat survei lapangan, mobilisasi tenaga kerja, dan penanganan masa pemeliharaan.
 2. Prosedur dan Metode Kerja:
    a. Sebelum pekerjaan fisik dimulai, Penyedia bersama PPK/Pengawas Lapangan wajib melakukan survei lokasi bersama untuk mencocokkan kondisi riil lapangan dan menentukan titik prioritas penanganan.
    b. Dokumentasi visual kondisi awal (titik nol / 0%) wajib diambil dari sudut yang jelas dan representatif.
@@ -173,7 +174,7 @@ export const MAINTENANCE_TYPES = [
 2. Persetujuan Penggantian Komponen: Apabila ditemukan kerusakan komponen (kapasitor, modul PCB, sensor thermistor, atau pengisian ulang freon penuh), penyedia wajib mengonfirmasikan estimasi biaya kepada PPK sebelum penggantian.
 3. Waktu Pelaksanaan & Respon: Pekerjaan diselesaikan maksimal dalam {waktuPelaksanaanHari} hari kalender, dengan respon keluhan maksimal {slaResponPerbaikan}.
 4. Uji Fungsi & Garansi: Setelah servis selesai, dilakukan pengukuran suhu hembusan udara (dingin normal) dan uji operasi minimal 15 menit. Garansi hasil pekerjaan dan kebocoran freon berlaku minimal {masaGaransi} sejak BAST.
-5. Kualifikasi Penyedia: Memiliki NIB dengan KBLI {defaultKbli}, teknisi berpengalaman bersertifikat/kompeten di bidang tata udara, serta membawa peralatan kerja lengkap.`,
+5. Prioritas Jarak & Kualifikasi Penyedia: Apabila terdapat penyedia dengan penawaran harga dan spesifikasi setara, diprioritaskan penyedia dengan lokasi terdekat dari satuan kerja guna menjamin kecepatan respon keluhan (maksimal {slaResponPerbaikan}) dan kemudahan klaim garansi. Penyedia wajib memiliki NIB dengan KBLI {defaultKbli}, teknisi berpengalaman di bidang tata udara, serta peralatan kerja lengkap.`,
     defaultJustifikasiMerek: `Jenis refrigeran (freon R32/R410A), oli kompresor, dan suku cadang pengganti wajib menyesuaikan spesifikasi teknis unit AC terpasang agar tidak merusak kompresor, menjaga efisiensi konsumsi listrik, serta mempertahankan masa pakai aset.`,
     defaultKetentuanBAST: `Penyelesaian pekerjaan dan pembayaran dilaksanakan berdasarkan BAST yang dilampiri:
 1. Laporan hasil pemeriksaan per unit AC (tekanan freon, ampere, dan suhu sebelum/sesudah servis);
@@ -230,7 +231,7 @@ export const MAINTENANCE_TYPES = [
    - Pekerjaan diselesaikan maksimal dalam {waktuPelaksanaanHari} hari kalender.
    - Garansi hasil servis dan suku cadang pengganti berlaku minimal {masaGaransi} sejak BAST.
    - Komponen/suku cadang bekas yang diganti wajib diserahkan kembali kepada Pengurus Barang / PPK.
-5. Kualifikasi Penyedia: Memiliki NIB dengan KBLI {defaultKbli}, NPWP aktif, serta teknisi kompeten di bidang reparasi perangkat IT dan printer.`,
+5. Prioritas Jarak & Kualifikasi Penyedia: Apabila terdapat penyedia dengan harga dan kualitas layanan setara, diprioritaskan penyedia dengan lokasi terdekat dari satuan kerja demi efisiensi mobilisasi perangkat dan kecepatan respon perbaikan/klaim garansi. Penyedia wajib memiliki NIB dengan KBLI {defaultKbli}, NPWP aktif, serta teknisi kompeten di bidang reparasi perangkat IT dan printer.`,
     defaultJustifikasiMerek: `Suku cadang perangkat IT (SSD, RAM, baterai, power supply, printhead, roller) serta bahan habis pakai (tinta/toner) wajib menggunakan komponen asli pabrikan (OEM) atau berkualitas setara demi menjamin kompatibilitas, mencegah kerusakan lanjutan, dan menjaga keamanan data operasional kantor.`,
     defaultKetentuanBAST: `Penyelesaian pekerjaan dan pembayaran dilaksanakan berdasarkan BAST yang dilampiri:
 1. Checklist hasil uji fungsi per perangkat (hasil test print untuk printer; uji nyala, suhu, dan keutuhan data untuk PC/Laptop);
@@ -277,7 +278,8 @@ export const MAINTENANCE_TYPES = [
 2. Pemeriksaan awal terhadap objek pemeliharaan dilakukan bersama pejabat/petugas yang ditunjuk PPK sebelum pekerjaan dimulai.
 3. Seluruh pekerjaan pemeliharaan dilakukan secara tuntas dan tidak menimbulkan gangguan pada lingkungan kantor.
 4. Apabila terdapat penggantian suku cadang, penyedia wajib mengonfirmasikan kepada PPK sebelum pemasangan.
-5. Garansi purna jual atas hasil pekerjaan pemeliharaan berlaku minimal {masaGaransi} sejak serah terima.`,
+5. Garansi purna jual atas hasil pekerjaan pemeliharaan berlaku minimal {masaGaransi} sejak serah terima.
+6. Prioritas Lokasi Penyedia: Apabila terdapat lebih dari satu penyedia dengan harga dan spesifikasi setara, diprioritaskan penyedia dengan lokasi terdekat dari satuan kerja guna efisiensi waktu respon, mobilisasi, dan kemudahan layanan purna jual.`,
     defaultJustifikasiMerek: `Suku cadang dan bahan pemeliharaan yang digunakan mengacu pada standar spesifikasi teknis peralatan terpasang atau rekomendasi pabrikan demi menjaga kinerja peralatan tetap optimal dan aman digunakan.`,
     defaultKetentuanBAST: `Penyelesaian pekerjaan dan pembayaran dilaksanakan setelah seluruh pekerjaan selesai, diuji fungsi dengan hasil baik, dan ditandatangani Berita Acara Serah Terima (BAST) oleh PPK yang dilampiri laporan rincian pekerjaan dan foto dokumentasi.`
   }
