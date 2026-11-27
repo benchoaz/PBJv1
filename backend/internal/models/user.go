@@ -10,8 +10,10 @@ type User struct {
 	Department      string `json:"department"`
 	IdSatker        string `json:"idSatker"`
 	PerangkatDaerah string `json:"perangkatDaerah"`
-	Password        string `json:"password"` // In a real app this should be hashed, but we keep it plain for this mock system
-	Email           string `json:"email,omitempty"`
+	Password        string     `json:"password"` // In a real app this should be hashed, but we keep it plain for this mock system
+	Email           string     `json:"email,omitempty"`
+	IsActive        bool       `json:"isActive" gorm:"default:true"`
+	InactiveReason  string     `json:"inactiveReason,omitempty"`
 	CreatedAt       *time.Time `json:"created_at,omitempty" gorm:"autoCreateTime"`
 	UpdatedAt       *time.Time `json:"updated_at,omitempty" gorm:"autoUpdateTime"`
 }
@@ -24,6 +26,8 @@ type UserCreate struct {
 	IdSatker        string `json:"idSatker"`
 	PerangkatDaerah string `json:"perangkatDaerah"`
 	Password        string `json:"password"`
+	IsActive        *bool  `json:"isActive,omitempty"`
+	InactiveReason  string `json:"inactiveReason,omitempty"`
 }
 
 type UserUpdate struct {
@@ -34,6 +38,8 @@ type UserUpdate struct {
 	IdSatker        *string `json:"idSatker,omitempty"`
 	PerangkatDaerah *string `json:"perangkatDaerah,omitempty"`
 	Password        *string `json:"password,omitempty"`
+	IsActive        *bool   `json:"isActive,omitempty"`
+	InactiveReason  *string `json:"inactiveReason,omitempty"`
 }
 
 type LoginRequest struct {

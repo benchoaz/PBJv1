@@ -38,10 +38,27 @@ func (h *UserHandler) GetAll(w http.ResponseWriter, r *http.Request) {
 
 // Create User
 func (h *UserHandler) Create(w http.ResponseWriter, r *http.Request) {
-	var user models.User
-	if err := json.NewDecoder(r.Body).Decode(&user); err != nil {
+	var req models.UserCreate
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
+	}
+
+	isActive := true
+	if req.IsActive != nil {
+		isActive = *req.IsActive
+	}
+
+	user := models.User{
+		Name:            req.Name,
+		NIP:             req.NIP,
+		Role:            req.Role,
+		Department:      req.Department,
+		IdSatker:        req.IdSatker,
+		PerangkatDaerah: req.PerangkatDaerah,
+		Password:        req.Password,
+		IsActive:        isActive,
+		InactiveReason:  req.InactiveReason,
 	}
 
 	if err := h.db.Create(&user).Error; err != nil {
@@ -93,6 +110,12 @@ func (h *UserHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Password != nil {
 		user.Password = *req.Password
+	}
+	if req.IsActive != nil {
+		user.IsActive = *req.IsActive
+	}
+	if req.InactiveReason != nil {
+		user.InactiveReason = *req.InactiveReason
 	}
 
 	if err := h.db.Save(&user).Error; err != nil {

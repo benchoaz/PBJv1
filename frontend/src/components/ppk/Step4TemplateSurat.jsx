@@ -17,6 +17,7 @@ import {
   formatTitleCase
 } from '../../config/maintenanceConfig';
 import { getTimeConfigForPackage, getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
+import { loadUsers, getCachedUsers, resolveActiveOfficial } from '../../utils/userStore';
 
 export const injectSignatureHelper = (htmlContent, name, nip, imgHtml) => {
   if (!nip) return htmlContent;
@@ -185,23 +186,14 @@ export default function Step4TemplateSurat() {
     comparisons, currentProjectId, status, loadProjectData, handleSimpanPaket
   } = usePPK();
 
-  // Load daftar user dari backend secara dinamis agar data PP & PPK selalu akurat
-  const [usersList, setUsersList] = useState(() => {
-    try {
-      const cached = localStorage.getItem('pbj_users_cache');
-      return cached ? JSON.parse(cached) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Load daftar user dari backend atau fallback cache lokal agar data PP & PPK selalu akurat
+  const [usersList, setUsersList] = useState(() => getCachedUsers());
 
   useEffect(() => {
-    fetch('/api/users')
-      .then(res => res.ok ? res.json() : [])
-      .then(data => {
-        if (Array.isArray(data) && data.length > 0) {
-          setUsersList(data);
-          try { localStorage.setItem('pbj_users_cache', JSON.stringify(data)); } catch {}
+    loadUsers()
+      .then(({ users }) => {
+        if (Array.isArray(users) && users.length > 0) {
+          setUsersList(users);
         }
       })
       .catch(err => console.error('Error fetching users in Step4TemplateSurat:', err));
@@ -211,27 +203,15 @@ export default function Step4TemplateSurat() {
   const packDept = (selectedPack?.senderDepartment || currentUser?.department || '').toLowerCase();
 
   const ppUser = useMemo(() => {
-    if (!usersList || usersList.length === 0) return null;
-    const match = usersList.find(u => {
-      if (u.role !== 'PP') return false;
-      if (satkerId && u.idSatker && (u.idSatker === satkerId || u.idSatker.includes(satkerId))) return true;
-      if (packDept && u.department && (u.department.toLowerCase().includes(packDept) || packDept.includes(u.department.toLowerCase()))) return true;
-      return false;
-    });
-    return match || usersList.find(u => u.role === 'PP') || null;
-  }, [usersList, satkerId, packDept]);
+    if (selectedPack?.ppSnapshot?.nip) return selectedPack.ppSnapshot;
+    return resolveActiveOfficial(usersList, 'PP', satkerId, packDept);
+  }, [usersList, satkerId, packDept, selectedPack]);
 
   const ppkUser = useMemo(() => {
-    if (currentUser && currentUser.role === 'PPK') return currentUser;
-    if (!usersList || usersList.length === 0) return null;
-    const match = usersList.find(u => {
-      if (u.role !== 'PPK') return false;
-      if (satkerId && u.idSatker && (u.idSatker === satkerId || u.idSatker.includes(satkerId))) return true;
-      if (packDept && u.department && (u.department.toLowerCase().includes(packDept) || packDept.includes(u.department.toLowerCase()))) return true;
-      return false;
-    });
-    return match || currentUser;
-  }, [usersList, currentUser, satkerId, packDept]);
+    if (selectedPack?.ppkSnapshot?.nip) return selectedPack.ppkSnapshot;
+    if (currentUser && currentUser.role === 'PPK' && currentUser.isActive !== false) return currentUser;
+    return resolveActiveOfficial(usersList, 'PPK', satkerId, packDept) || currentUser;
+  }, [usersList, currentUser, satkerId, packDept, selectedPack]);
 
   const [activeDocPreview, setActiveDocPreview] = useState(null);
   const [isEnhancingDPP, setIsEnhancingDPP] = useState({});

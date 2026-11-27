@@ -897,112 +897,218 @@ Kembalikan HANYA respons berupa JSON objek murni tanpa penjelasan pembuka/penutu
         print(f"⚠️ AI Validator error: {str(e)}")
         return True, f"Validasi sukses (AI validator fallback: {str(e)})."
 
-def run_table_extraction_pipeline(doc: fitz.Document, ai_provider: str = "", api_key: str = "", esc_provider: str = "", esc_key: str = "") -> List[RekeningDPA]:
-    rekenings = []
+REKENING_CODE_ANY = re.compile(r'\b5\.[12]\.\d{2}\.\d{2}\.\d{2,3}\.\d{4,5}\b|\b5\.[12]\.\d{2}\.\d{2}\.\d{3,4}\b')
+
+def parse_idr_number(val) -> int:
+    """Parse nominal Rupiah/angka Indonesia (int, float, 'Rp 1.500.000,00', '1,500,000.00') ke integer."""
+    if val is None:
+        return 0
+    if isinstance(val, (int, np.integer)):
+        return int(val)
+    if isinstance(val, (float, np.floating)):
+        if np.isnan(val):
+            return 0
+        return int(round(val))
+    s = str(val).strip()
+    if not s or s == '-':
+        return 0
+    s = re.sub(r'(?i)rp\.?\s*', '', s).strip()
+    # Format Indonesia: 1.500.000,00 atau 1.500.000
+    if re.match(r'^\d{1,3}(\.\d{3})+(,\d{1,2})?$', s):
+        s = s.split(',')[0].replace('.', '')
+        return int(s) if s.isdigit() else 0
+    # Format internasional/Excel float string: 1,500,000.00 atau 1500000.0
+    if re.match(r'^\d{1,3}(,\d{3})+(\.\d{1,2})?$', s):
+        s = s.split('.')[0].replace(',', '')
+        return int(s) if s.isdigit() else 0
+    if re.match(r'^\d+\.\d{1,2}$', s):
+        return int(round(float(s)))
+    # Fallback ambil digit murni jika hanya ada pemisah ribuan titik
+    digits = re.sub(r'[^\d]', '', s.split(',')[0])
+    return int(digits) if digits else 0
+
+def parse_volume_and_unit(vol_text: str, unit_text: str = "") -> Tuple[float, str]:
+    """Ekstrak volume numerik dan satuan dari sel koefisien/volume DPA."""
+    v_str = str(vol_text or '').strip()
+    u_str = str(unit_text or '').strip()
+    vol = 1.0
+
+    # Pola koefisien perkalian misal "2 x 3 Bulan" atau "2 Orang x 12 Bulan"
+    mult_nums = re.findall(r'\d+(?:[,.]\d+)?', v_str)
+    if len(mult_nums) >= 2 and re.search(r'\bx\b|\*', v_str, re.IGNORECASE):
+        vol = 1.0
+        for mn in mult_nums[:3]:
+            vol *= float(mn.replace(',', '.'))
+    elif mult_nums:
+        vol = float(mult_nums[0].replace(',', '.'))
+
+    # Jika kolom satuan kosong, coba ambil satuan yang menempel di sel volume/koefisien
+    if not u_str and v_str:
+        unit_m = re.search(r'\b(' + '|'.join(SATUAN_LIST) + r')\b', v_str, re.IGNORECASE)
+        if unit_m:
+            u_str = unit_m.group(1)
+
+    return vol, normalize_satuan(u_str or "Buah")
+
+def detect_table_columns(row: List[str]) -> Optional[dict]:
+    """Deteksi indeks kolom dari baris header tabel DPA/RKA."""
+    lowered = [c.lower() for c in row]
+    joined = " ".join(lowered)
+    if not any(k in joined for k in ['uraian', 'rekening', 'rincian', 'nama barang', 'komponen']):
+        return None
+    if not any(k in joined for k in ['jumlah', 'total', 'anggaran', 'harga', 'pagu']):
+        return None
+
+    col_map = {}
+    for idx, cell in enumerate(lowered):
+        if 'kode' in cell and 'kode' not in col_map:
+            col_map['kode'] = idx
+        elif any(k in cell for k in ['uraian', 'rincian', 'nama barang', 'komponen']) and 'uraian' not in col_map:
+            col_map['uraian'] = idx
+        elif any(k in cell for k in ['koefisien', 'volume', 'vol', 'qty']) and 'vol' not in col_map:
+            col_map['vol'] = idx
+        elif 'satuan' in cell and 'harga' not in cell and 'satuan' not in col_map:
+            col_map['satuan'] = idx
+        elif 'harga' in cell and 'jumlah' not in cell and 'harga' not in col_map:
+            col_map['harga'] = idx
+        elif any(k in cell for k in ['jumlah', 'total', 'pagu']):
+            col_map['total'] = idx
+    return col_map if len(col_map) >= 2 else None
+
+def rows_to_rekening_list(rows: List[List[str]], source_label: str, base_confidence: int = 95) -> List[RekeningDPA]:
+    """Konversi baris-baris tabel (PDF fitz maupun Excel) menjadi daftar RekeningDPA terstruktur."""
+    rekenings: List[RekeningDPA] = []
     current_rek = None
     group_major = ""
     group_minor = ""
-    
+    col_map: dict = {}
+
+    for row in rows:
+        clean_row = [str(c).replace("\n", " ").strip() if c is not None else "" for c in row]
+        if not any(clean_row):
+            continue
+
+        detected_cols = detect_table_columns(clean_row)
+        if detected_cols:
+            col_map = detected_cols
+            continue
+
+        # Cari kode rekening di kolom kode atau 3 kolom pertama
+        search_span = " ".join(clean_row[:min(3, len(clean_row))])
+        kode_match = REKENING_CODE_ANY.search(search_span)
+        if kode_match:
+            if current_rek and (current_rek.pagu > 0 or len(current_rek.rincian) > 0):
+                rekenings.append(current_rek)
+
+            kode = kode_match.group(0)
+            idx_uraian = col_map.get('uraian', 1 if len(clean_row) > 1 else 0)
+            uraian_raw = clean_row[idx_uraian] if idx_uraian < len(clean_row) and clean_row[idx_uraian] else clean_row[0]
+            uraian_raw = uraian_raw.replace(kode, '').strip()
+
+            idx_total = col_map.get('total', len(clean_row) - 1)
+            pagu = parse_idr_number(clean_row[idx_total] if idx_total < len(clean_row) else clean_row[-1])
+            if pagu == 0:
+                # Cari nominal terbesar dari kolom kanan
+                for cell in reversed(clean_row):
+                    val = parse_idr_number(cell)
+                    if val > 0:
+                        pagu = val
+                        break
+
+            sirup_info = REKENING_SIRUP_MAP.get(kode, {})
+            current_rek = RekeningDPA(
+                kode_rekening=kode,
+                uraian=clean_uraian(uraian_raw or "Belanja"),
+                pagu=pagu,
+                confidence=base_confidence,
+                rincian=[],
+                is_valid=True,
+                validation_reason=f"Diekstrak terstruktur dari {source_label}.",
+                kategori_sirup=sirup_info.get("kategori"),
+                raw_text_block=f"[{source_label}]"
+            )
+            group_major = ""
+            group_minor = ""
+            continue
+
+        if not current_rek:
+            continue
+
+        idx_nama = col_map.get('uraian', 1 if len(clean_row) > 1 else 0)
+        idx_vol = col_map.get('vol', 2)
+        idx_sat = col_map.get('satuan', 3)
+        idx_harga = col_map.get('harga', 4)
+        idx_total = col_map.get('total', len(clean_row) - 1)
+
+        nama_cell = clean_row[idx_nama] if idx_nama < len(clean_row) else ""
+        vol_text = clean_row[idx_vol] if idx_vol < len(clean_row) else ""
+
+        # Skip baris total/jumlah sub-bagian
+        if any(k in nama_cell.lower() for k in ['jumlah anggaran', 'total anggaran', 'sub total', 'subtotal']):
+            continue
+
+        # Deteksi baris pengelompokan [ # ] atau [ - ]
+        if nama_cell and (not vol_text or not re.search(r'\d+', vol_text)):
+            if re.match(r'^\[\s*#\s*\]', nama_cell):
+                raw_major = re.sub(r'^\[\s*#\s*\]\s*', '', nama_cell).strip()
+                group_major = re.sub(r'(?i)sumber dana:.*', '', raw_major).strip()
+                group_minor = ""
+                continue
+            elif re.match(r'^\[\s*\-\s*\]', nama_cell):
+                group_minor = re.sub(r'^\[\s*\-\s*\]\s*', '', nama_cell).strip()
+                continue
+            elif not current_rek.rincian and len(nama_cell) > 2:
+                if nama_cell.lower() not in current_rek.uraian.lower() and not re.match(r'^[\d.,\sRp-]+$', nama_cell):
+                    current_rek.uraian = (current_rek.uraian + " " + nama_cell).strip()[:150]
+                continue
+
+        if vol_text and re.search(r'\d+', vol_text):
+            satuan_cell = clean_row[idx_sat] if idx_sat < len(clean_row) else ""
+            vol, satuan_norm = parse_volume_and_unit(vol_text, satuan_cell)
+
+            harga_sat = parse_idr_number(clean_row[idx_harga]) if idx_harga < len(clean_row) else 0
+            harga_tot = parse_idr_number(clean_row[idx_total]) if idx_total < len(clean_row) else 0
+
+            if harga_tot == 0 and harga_sat > 0:
+                harga_tot = int(round(vol * harga_sat))
+            elif harga_sat == 0 and harga_tot > 0 and vol > 0:
+                harga_sat = int(round(harga_tot / vol))
+
+            if harga_tot > 0 and nama_cell:
+                combined_group = ""
+                if group_major and group_minor:
+                    combined_group = f"[{group_major} - {group_minor}]"
+                elif group_major:
+                    combined_group = f"[{group_major}]"
+                elif group_minor:
+                    combined_group = f"[{group_minor}]"
+
+                nama_final = f"{combined_group} {nama_cell}".strip() if combined_group else nama_cell
+                current_rek.rincian.append(RincianItem(
+                    no=len(current_rek.rincian) + 1,
+                    nama=nama_final[:200],
+                    volume=vol,
+                    satuan=satuan_norm,
+                    harga_satuan=harga_sat,
+                    harga_total=harga_tot
+                ))
+
+    if current_rek and (current_rek.pagu > 0 or len(current_rek.rincian) > 0):
+        if current_rek.pagu == 0 and current_rek.rincian:
+            current_rek.pagu = sum(item.harga_total for item in current_rek.rincian)
+        rekenings.append(current_rek)
+
+    return rekenings
+
+def run_table_extraction_pipeline(doc: fitz.Document, ai_provider: str = "", api_key: str = "", esc_provider: str = "", esc_key: str = "") -> List[RekeningDPA]:
+    all_rows: List[List[str]] = []
     for page in doc:
         tables = page.find_tables()
         for tab in tables:
             extracted = tab.extract()
-            for row in extracted:
-                clean_row = [c.replace("\n", " ").strip() if c is not None else "" for c in row]
-                if not any(clean_row): continue
-                
-                # Cek baris untuk kode rekening
-                kode_match = re.search(r'\b5\.[12]\.\d{2}\.\d{2}\.\d{3}\.\d{5}\b', clean_row[0] + " " + clean_row[1])
-                if kode_match:
-                    if current_rek and current_rek.pagu > 0:
-                        rekenings.append(current_rek)
-                        
-                    kode = kode_match.group(0)
-                    uraian = clean_row[1] if clean_row[1] else clean_row[0]
-                    pagu_str = clean_row[-1].replace('Rp', '').replace('.', '').replace(',00', '').strip()
-                    pagu = int(pagu_str) if pagu_str.isdigit() else 0
-                    
-                    sirup_info = REKENING_SIRUP_MAP.get(kode, {})
-                    kategori = sirup_info.get("kategori")
-                    
-                    current_rek = RekeningDPA(
-                        kode_rekening=kode,
-                        uraian=clean_uraian(uraian),
-                        pagu=pagu,
-                        confidence=95,
-                        rincian=[],
-                        is_valid=True,
-                        validation_reason="Tabel DPA diekstrak dengan presisi tinggi menggunakan fitz.find_tables.",
-                        kategori_sirup=kategori,
-                        raw_text_block="[Tabel DPA Native]"
-                    )
-                    group_major = ""
-                    group_minor = ""
-                    continue
-                    
-                if current_rek:
-                    # Ambil rincian dari sel tabel
-                    vol_text = clean_row[2] if len(clean_row) > 2 else ""
-                    
-                    # Deteksi baris pengelompokan (Activity / Sub-activity)
-                    if len(clean_row) > 1 and not vol_text:
-                        # Cek pengelompokan besar [ # ]
-                        if re.match(r'^\[\s*#\s*\]', clean_row[1]):
-                            raw_major = re.sub(r'^\[\s*#\s*\]\s*', '', clean_row[1]).strip()
-                            # Buang bagian "Sumber Dana: ..." agar tidak terlalu panjang
-                            group_major = re.sub(r'(?i)sumber dana:.*', '', raw_major).strip()
-                            group_minor = "" # Reset minor
-                        # Cek pengelompokan kecil [ - ]
-                        elif re.match(r'^\[\s*\-\s*\]', clean_row[1]):
-                            group_minor = re.sub(r'^\[\s*\-\s*\]\s*', '', clean_row[1]).strip()
-                        elif not current_rek.rincian and clean_row[1] and len(clean_row[1]) > 2:
-                            if clean_row[1].lower() not in current_rek.uraian.lower():
-                                current_rek.uraian += " " + clean_row[1]
-                    
-                    if vol_text and re.search(r'\d+', vol_text):
-                        vol_match = re.findall(r'\d+[\.,]?\d*', vol_text)
-                        vol = 1.0
-                        if len(vol_match) == 2 and 'x' in vol_text.lower():
-                            v1 = float(vol_match[0].replace(',', '.'))
-                            v2 = float(vol_match[1].replace(',', '.'))
-                            vol = v1 * v2
-                        elif len(vol_match) > 0:
-                            vol = float(vol_match[0].replace(',', '.'))
-                            
-                        nama_asli = clean_row[1]
-                        
-                        # Gabungkan nama asli dengan konteks kelompok penggunaannya
-                        combined_group = ""
-                        if group_major and group_minor:
-                            combined_group = f"[{group_major} - {group_minor}]"
-                        elif group_major:
-                            combined_group = f"[{group_major}]"
-                        elif group_minor:
-                            combined_group = f"[{group_minor}]"
-                            
-                        nama_final = f"{combined_group} {nama_asli}".strip() if combined_group else nama_asli
-                            
-                        satuan = clean_row[3] if len(clean_row) > 3 else "Buah"
-                        harga_str = clean_row[4].replace('Rp', '').replace('.', '').replace(',00', '').strip() if len(clean_row) > 4 else "0"
-                        total_str = clean_row[-1].replace('Rp', '').replace('.', '').replace(',00', '').strip() if len(clean_row) > 5 else "0"
-                        
-                        harga_sat = int(harga_str) if harga_str.isdigit() else 0
-                        harga_tot = int(total_str) if total_str.isdigit() else 0
-                        
-                        if harga_tot > 0:
-                            current_rek.rincian.append(RincianItem(
-                                no=len(current_rek.rincian) + 1,
-                                nama=nama_final[:200],
-                                volume=vol,
-                                satuan=normalize_satuan(satuan),
-                                harga_satuan=harga_sat,
-                                harga_total=harga_tot
-                            ))
-
-    if current_rek and current_rek.pagu > 0:
-        rekenings.append(current_rek)
-        
-    return rekenings
+            if extracted:
+                all_rows.extend(extracted)
+    return rows_to_rekening_list(all_rows, "Tabel PDF Native", base_confidence=95)
 
 # ── Pipeline Ekstraksi Utama ─────────────────────────────────────────────────
 def run_extraction_pipeline(doc: fitz.Document, full_ocr_text: str, use_ocr: bool, ai_provider: str = "", api_key: str = "", esc_provider: str = "", esc_key: str = "") -> List[RekeningDPA]:
@@ -1218,6 +1324,54 @@ Jangan tulis teks penjelasan apa pun, kembalikan hanya JSON array.
     return list(best_rekening.values())
 
 
+def ocr_boxes_to_text(result) -> Tuple[str, float]:
+    """Susun hasil box PaddleOCR per baris visual (Y-center berdekatan) dari kiri ke kanan."""
+    if not result or not result[0]:
+        return "", 75.0
+
+    items = []
+    conf_sum = 0.0
+    conf_count = 0
+    for line in result[0]:
+        if not line or len(line) < 2:
+            continue
+        box, (text, conf) = line[0], line[1]
+        ys = [pt[1] for pt in box]
+        xs = [pt[0] for pt in box]
+        y_center = sum(ys) / len(ys)
+        height = max(ys) - min(ys)
+        x_left = min(xs)
+        items.append((y_center, x_left, max(height, 10.0), text))
+        conf_sum += conf
+        conf_count += 1
+
+    if not items:
+        return "", 75.0
+
+    # Urutkan dari atas ke bawah, lalu kelompokkan ke dalam baris visual
+    items.sort(key=lambda it: it[0])
+    rows = []
+    current_row = [items[0]]
+    row_y = items[0][0]
+    row_tol = max(12.0, items[0][2] * 0.6)
+
+    for item in items[1:]:
+        if abs(item[0] - row_y) <= row_tol:
+            current_row.append(item)
+        else:
+            current_row.sort(key=lambda it: it[1])
+            rows.append("  ".join(it[3] for it in current_row))
+            current_row = [item]
+            row_y = item[0]
+            row_tol = max(12.0, item[2] * 0.6)
+
+    if current_row:
+        current_row.sort(key=lambda it: it[1])
+        rows.append("  ".join(it[3] for it in current_row))
+
+    avg_conf = (conf_sum / conf_count) * 100 if conf_count > 0 else 75.0
+    return "\n".join(rows), avg_conf
+
 # ── OCR untuk PDF Scan ───────────────────────────────────────────────────────
 def ocr_pdf(pdf_bytes: bytes) -> Tuple[str, float]:
     images = convert_from_bytes(pdf_bytes, dpi=300)
@@ -1226,29 +1380,11 @@ def ocr_pdf(pdf_bytes: bytes) -> Tuple[str, float]:
         img_array = np.array(img)
         # Convert RGB to BGR for PaddleOCR (OpenCV format)
         img_array = img_array[:, :, ::-1].copy()
-        
         result = get_ocr_engine().ocr(img_array, cls=True)
-        
-        page_text = []
-        page_conf_sum = 0.0
-        page_conf_count = 0
-        
-        if result and result[0]:
-            # result[0] is a list of lines for the first image
-            for line in result[0]:
-                if not line: continue
-                text = line[1][0]
-                conf = line[1][1]
-                page_text.append(text)
-                page_conf_sum += conf
-                page_conf_count += 1
-                
-        texts.append('\n'.join(page_text))
-        if page_conf_count > 0:
-            total_conf += (page_conf_sum / page_conf_count) * 100
-        else:
-            total_conf += 75.0
-            
+        page_str, page_conf = ocr_boxes_to_text(result)
+        texts.append(page_str)
+        total_conf += page_conf
+
     avg = total_conf / len(images) if images else 0.0
     return '\n--- PAGE BREAK ---\n'.join(texts), avg
 
@@ -1264,22 +1400,9 @@ def ocr_image(image_bytes: bytes) -> Tuple[str, float]:
     elif len(img_array.shape) == 3 and img_array.shape[2] == 4:
         img_array = img_array[:, :, :3]
         img_array = img_array[:, :, ::-1].copy()
-        
+
     result = get_ocr_engine().ocr(img_array, cls=True)
-    page_text = []
-    page_conf_sum = 0.0
-    page_conf_count = 0
-    if result and result[0]:
-        for line in result[0]:
-            if not line: continue
-            text = line[1][0]
-            conf = line[1][1]
-            page_text.append(text)
-            page_conf_sum += conf
-            page_conf_count += 1
-            
-    avg = (page_conf_sum / page_conf_count) * 100 if page_conf_count > 0 else 75.0
-    return '\n'.join(page_text), avg
+    return ocr_boxes_to_text(result)
 
 def parse_excel(excel_bytes: bytes) -> Tuple[str, float]:
     excel_file = io.BytesIO(excel_bytes)
@@ -1289,11 +1412,32 @@ def parse_excel(excel_bytes: bytes) -> Tuple[str, float]:
     for sheet_name, df in all_sheets.items():
         texts.append(f"--- SHEET: {sheet_name} ---")
         df = df.dropna(how='all')
-        for idx, row in df.iterrows():
+        for _, row in df.iterrows():
             row_vals = [str(val).strip() for val in row.values if pd.notna(val) and str(val).strip() != '']
             if row_vals:
                 texts.append("  ".join(row_vals))
     return '\n'.join(texts), 100.0
+
+def parse_excel_structured(excel_bytes: bytes) -> Tuple[List[RekeningDPA], str]:
+    """Ekstrak Excel DPA/RKA secara terstruktur per kolom sebelum fallback ke teks datar."""
+    excel_file = io.BytesIO(excel_bytes)
+    all_sheets = pd.read_excel(excel_file, sheet_name=None, header=None)
+
+    all_rows: List[List[str]] = []
+    texts: List[str] = []
+    for sheet_name, df in all_sheets.items():
+        texts.append(f"--- SHEET: {sheet_name} ---")
+        df = df.dropna(how='all')
+        for _, row in df.iterrows():
+            cells = ["" if pd.isna(val) else str(val).strip() for val in row.values]
+            if any(cells):
+                all_rows.append(cells)
+                non_empty = [c for c in cells if c]
+                if non_empty:
+                    texts.append("  ".join(non_empty))
+
+    rekenings = rows_to_rekening_list(all_rows, "Tabel Excel", base_confidence=99)
+    return rekenings, "\n".join(texts)
 
 
 # ── Audit Log ────────────────────────────────────────────────────────────────
@@ -1496,8 +1640,12 @@ async def parse_dpa(file: UploadFile = File(...), x_ai_provider: Optional[str] =
     # 1. EXCEL Parsing
     if filename.endswith('.xlsx') or filename.endswith('.xls'):
         try:
-            excel_text, _ = parse_excel(file_bytes)
-            rekening = run_extraction_pipeline(None, excel_text, use_ocr=True, ai_provider=x_ai_provider, api_key=x_ai_key, esc_provider=x_ai_escalation_provider, esc_key=x_ai_escalation_key)
+            rekening, excel_text = parse_excel_structured(file_bytes)
+            # Fallback ke pipeline teks/AI jika ekstraksi kolom terstruktur belum menemukan rincian
+            if not rekening or sum(len(r.rincian) for r in rekening) == 0:
+                rekening_fallback = run_extraction_pipeline(None, excel_text, use_ocr=True, ai_provider=x_ai_provider, api_key=x_ai_key, esc_provider=x_ai_escalation_provider, esc_key=x_ai_escalation_key)
+                if len(rekening_fallback) >= len(rekening):
+                    rekening = rekening_fallback
             write_log(1, len(rekening), 'pandas', 'ok', file_bytes)
             meta = extract_global_metadata(excel_text)
             return ParseResult(
@@ -1508,7 +1656,7 @@ async def parse_dpa(file: UploadFile = File(...), x_ai_provider: Optional[str] =
                 program=meta.get("program"), kegiatan=meta.get("kegiatan"), sub_kegiatan=meta.get("sub_kegiatan"),
                 lokasi=meta.get("lokasi"), waktu_pelaksanaan=meta.get("waktu_pelaksanaan"),
                 rekening=rekening,
-                pesan=f'Berhasil mengekstrak lembar Excel dengan AI Refinement ({x_ai_provider or "none"}). {len(rekening)} rekening ditemukan.'
+                pesan=f'Berhasil mengekstrak lembar Excel secara terstruktur ({x_ai_provider or "native"}). {len(rekening)} rekening ditemukan.'
             )
         except Exception as e:
             raise HTTPException(500, f'Gagal memproses file Excel: {str(e)}')

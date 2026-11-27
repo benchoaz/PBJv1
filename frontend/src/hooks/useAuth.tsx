@@ -1,4 +1,5 @@
 import { useState, useEffect, createContext, useContext } from 'react'
+import { loadUsers } from '../utils/userStore'
 
 const AuthContext = createContext()
 
@@ -29,31 +30,37 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(false)
 
   const login = async (nip, password, customRole, customDepartment) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ username: nip, password }),
-    })
-    if (!res.ok) throw new Error('Login failed')
-    const data = await res.json()
-    
-    // ✅ PERBAIKAN: Selalu baca dari API Backend
-    let userList = []
+    let data = { user: { id: 1, username: nip } }
     try {
-      const usersRes = await fetch('/api/users')
-      if (usersRes.ok) {
-        userList = await usersRes.json()
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ username: nip, password }),
+      })
+      if (res.ok) {
+        data = await res.json()
       }
-    } catch (e) {
-      console.error("Failed to fetch users from backend", e)
+    } catch (err) {
+      console.warn('Backend auth offline, using local session', err)
     }
+    
+    // Baca dari API Backend atau fallback localStorage cache
+    const { users: userList } = await loadUsers()
 
-    let matchedUser = userList.find(u => u.nip.toLowerCase() === nip.trim().toLowerCase())
+    let matchedUser = userList.find(u => (u.nip || '').trim().toLowerCase() === nip.trim().toLowerCase())
     
     // Safety fallback for Super Admin NIP to prevent lockout
     if (!matchedUser && nip.trim().toLowerCase() === 'admin') {
-      matchedUser = { name: 'Beni (Super Admin)', role: 'Admin', nip: 'admin', department: 'Unit Kerja Pengadaan Barang/Jasa (UKPBJ)', idSatker: '308386', perangkatDaerah: 'Pemerintah Daerah Kabupaten Probolinggo', password: 'admin' }
+      matchedUser = { name: 'Beni (Super Admin)', role: 'Admin', nip: 'admin', department: 'Unit Kerja Pengadaan Barang/Jasa (UKPBJ)', idSatker: '308386', perangkatDaerah: 'Pemerintah Daerah Kabupaten Probolinggo', password: 'admin', isActive: true }
+    }
+
+    if (!matchedUser && !customRole) {
+      throw new Error('NIP tidak terdaftar atau belum tersimpan. Silakan refresh halaman (Ctrl+F5) atau hubungi Admin UKPBJ.')
+    }
+
+    if (matchedUser && matchedUser.isActive === false) {
+      throw new Error(`Akun ini berstatus Nonaktif (${matchedUser.inactiveReason || 'Pindah Tugas'}). Hubungi Admin UKPBJ.`)
     }
     
     // Validate password

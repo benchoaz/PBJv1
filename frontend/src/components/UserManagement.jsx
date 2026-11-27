@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { loadUsers, createUserRecord, updateUserRecord, deleteUserRecord } from '../utils/userStore'
 
 const PROBOLINGGO_SATKERS = [
   { name: "Unit Kerja Pengadaan Barang/Jasa (UKPBJ)", idSatker: "308386" },
@@ -60,6 +61,8 @@ export default function UserManagement() {
 
   const [showForm, setShowForm] = useState(false)
   const [currentEditUser, setCurrentEditUser] = useState(null)
+  const [replacingUser, setReplacingUser] = useState(null)
+  const [isOfflineMode, setIsOfflineMode] = useState(false)
   const [searchSatker, setSearchSatker] = useState('')
   
   // Form states
@@ -71,16 +74,16 @@ export default function UserManagement() {
   const [idSatker, setIdSatker] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [isActive, setIsActive] = useState(true)
+  const [inactiveReason, setInactiveReason] = useState('')
 
-  // Fetch users from backend
+  // Fetch users from backend or local fallback
   const fetchUsers = async () => {
     try {
       setLoading(true)
-      const res = await fetch('/api/users')
-      if (res.ok) {
-        const data = await res.json()
-        setUsers(data || [])
-      }
+      const { users: loaded, offline } = await loadUsers()
+      setUsers(loaded || [])
+      setIsOfflineMode(offline)
     } catch (e) {
       console.error("Failed to fetch users", e)
     } finally {
@@ -95,6 +98,7 @@ export default function UserManagement() {
   // Open modal for Adding
   const handleAddClick = () => {
     setCurrentEditUser(null)
+    setReplacingUser(null)
     setName('')
     setRole('PPK')
     setNip('')
@@ -103,6 +107,8 @@ export default function UserManagement() {
     setIdSatker('')
     setPassword('')
     setShowPassword(false)
+    setIsActive(true)
+    setInactiveReason('')
     setSearchSatker('')
     setShowForm(true)
   }
@@ -110,6 +116,7 @@ export default function UserManagement() {
   // Open modal for Editing
   const handleEditClick = (user) => {
     setCurrentEditUser(user)
+    setReplacingUser(null)
     setName(user.name)
     setRole(user.role)
     setNip(user.nip)
@@ -118,6 +125,26 @@ export default function UserManagement() {
     setIdSatker(user.idSatker || '')
     setPassword('') // Leave blank for edit by default
     setShowPassword(false)
+    setIsActive(user.isActive !== false)
+    setInactiveReason(user.inactiveReason || '')
+    setSearchSatker('')
+    setShowForm(true)
+  }
+
+  // Open modal for Replacing an official (e.g., PPK/PP Pindah Tugas)
+  const handleReplaceClick = (user) => {
+    setCurrentEditUser(null)
+    setReplacingUser(user)
+    setName('')
+    setRole(user.role)
+    setNip('')
+    setPerangkatDaerah(user.perangkatDaerah || 'Pemerintah Daerah Kabupaten Probolinggo')
+    setDepartment(user.department)
+    setIdSatker(user.idSatker || '')
+    setPassword('')
+    setShowPassword(false)
+    setIsActive(true)
+    setInactiveReason('Pindah Tugas / Mutasi')
     setSearchSatker('')
     setShowForm(true)
   }
@@ -146,7 +173,26 @@ export default function UserManagement() {
     }
 
     try {
-      if (currentEditUser) {
+      if (replacingUser) {
+        // 1. Nonaktifkan pejabat lama tanpa menghapus riwayatnya
+        await updateUserRecord(replacingUser.id, {
+          isActive: false,
+          inactiveReason: inactiveReason.trim() || 'Pindah Tugas / Mutasi',
+        })
+        // 2. Daftarkan pejabat pengganti pada Satker yang sama
+        await createUserRecord({
+          name: name.trim(),
+          role,
+          nip: nip.trim(),
+          perangkatDaerah: perangkatDaerah.trim(),
+          department: department.trim(),
+          idSatker: idSatker.trim(),
+          password: password.trim(),
+          isActive: true,
+          inactiveReason: '',
+        })
+        await fetchUsers()
+      } else if (currentEditUser) {
         // Update existing user
         const payload = {
           name, 
@@ -155,21 +201,15 @@ export default function UserManagement() {
           perangkatDaerah,
           department,
           idSatker,
+          isActive,
+          inactiveReason: isActive ? '' : (inactiveReason.trim() || 'Nonaktif'),
         }
         if (password.trim()) {
           payload.password = password.trim()
         }
 
-        const res = await fetch(`/api/users/${currentEditUser.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        })
-        if (res.ok) {
-          fetchUsers()
-        } else {
-          alert('Gagal mengupdate pengguna')
-        }
+        await updateUserRecord(currentEditUser.id, payload)
+        await fetchUsers()
       } else {
         // Create new user
         const payload = {
@@ -179,38 +219,27 @@ export default function UserManagement() {
           perangkatDaerah,
           department,
           idSatker,
-          password: password.trim()
+          password: password.trim(),
+          isActive: true,
+          inactiveReason: '',
         }
-        const res = await fetch('/api/users', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        })
-        if (res.ok) {
-          fetchUsers()
-        } else {
-          alert('Gagal menambahkan pengguna baru')
-        }
+        await createUserRecord(payload)
+        await fetchUsers()
       }
+      setReplacingUser(null)
       setShowForm(false)
     } catch (err) {
       console.error(err)
-      alert('Terjadi kesalahan jaringan')
+      alert('Terjadi kesalahan saat menyimpan data pengguna')
     }
   }
 
   // Delete handler
   const handleDelete = async (id, userName) => {
-    if (confirm(`Apakah Anda yakin ingin menghapus pengguna "${userName}"?`)) {
+    if (confirm(`Apakah Anda yakin ingin menghapus pengguna "${userName}"? (Catatan: Untuk pejabat yang pindah tugas, disarankan memakai tombol "Ganti" agar riwayat dokumen tetap terjaga.)`)) {
       try {
-        const res = await fetch(`/api/users/${id}`, {
-          method: 'DELETE'
-        })
-        if (res.ok) {
-          fetchUsers()
-        } else {
-          alert('Gagal menghapus pengguna')
-        }
+        await deleteUserRecord(id)
+        await fetchUsers()
       } catch (err) {
         console.error(err)
       }
@@ -221,8 +250,15 @@ export default function UserManagement() {
     <div className="animate-fade-in pb-12">
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-3xl font-bold text-white tracking-tight">User Management</h1>
-          <p className="text-slate-400 mt-1">Kelola hak akses pengguna (PPK, PP, KPA, Admin) untuk otorisasi dokumen pengadaan.</p>
+          <div className="flex items-center gap-3">
+            <h1 className="text-3xl font-bold text-white tracking-tight">User Management</h1>
+            {isOfflineMode && (
+              <span className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                Mode Lokal (Browser)
+              </span>
+            )}
+          </div>
+          <p className="text-slate-400 mt-1">Kelola hak akses pengguna (PPK, PP, KPA, Admin) serta serah terima jabatan jika PPK/PP pindah tugas.</p>
         </div>
         {!showForm && (
           <button onClick={handleAddClick} className="btn-primary text-sm flex items-center gap-2">
@@ -239,19 +275,22 @@ export default function UserManagement() {
               <th className="px-6 py-4 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider">Nama & NIP</th>
               <th className="px-6 py-4 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider">Peran (Role)</th>
               <th className="px-6 py-4 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider">Instansi/Dinas</th>
+              <th className="px-6 py-4 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider">Status</th>
               <th className="px-6 py-4 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/5">
             {users.length === 0 ? (
               <tr>
-                <td colSpan="4" className="px-6 py-12 text-center text-slate-400">
+                <td colSpan="5" className="px-6 py-12 text-center text-slate-400">
                   Tidak ada data pengguna ditemukan. Klik "+ Tambah Pengguna" untuk menambahkan.
                 </td>
               </tr>
             ) : (
-              users.map(user => (
-                <tr key={user.id} className="hover:bg-white/5 transition-colors">
+              users.map(user => {
+                const active = user.isActive !== false;
+                return (
+                <tr key={user.id} className={`hover:bg-white/5 transition-colors ${!active ? 'opacity-60' : ''}`}>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm font-medium text-slate-200">{user.name}</div>
                     <div className="text-xs text-slate-400 font-mono">NIP: {user.nip}</div>
@@ -269,7 +308,32 @@ export default function UserManagement() {
                   <td className="px-6 py-4 text-sm text-slate-400 max-w-xs truncate" title={user.department}>
                     {user.department}
                   </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    {active ? (
+                      <span className="px-2.5 py-1 text-xs rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        Aktif
+                      </span>
+                    ) : (
+                      <div>
+                        <span className="px-2.5 py-1 text-xs rounded-full bg-slate-500/20 text-slate-300 border border-slate-500/30">
+                          Nonaktif
+                        </span>
+                        {user.inactiveReason && (
+                          <div className="text-[10px] text-amber-300 mt-1">{user.inactiveReason}</div>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold">
+                    {active && (user.role === 'PPK' || user.role === 'PP') && (
+                      <button
+                        onClick={() => handleReplaceClick(user)}
+                        className="text-amber-400 hover:text-amber-300 mr-4 transition-colors"
+                        title="Nonaktifkan pejabat lama (Pindah Tugas) & daftarkan pengganti pada Satker yang sama"
+                      >
+                        Ganti
+                      </button>
+                    )}
                     <button 
                       onClick={() => handleEditClick(user)}
                       className="text-indigo-400 hover:text-indigo-300 mr-4 transition-colors"
@@ -284,7 +348,8 @@ export default function UserManagement() {
                     </button>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
@@ -299,8 +364,33 @@ export default function UserManagement() {
             </button>
             
             <h2 className="text-2xl font-bold text-white mb-6">
-              {currentEditUser ? '📝 Edit Data Pengguna' : '👤 Tambah Pengguna Baru'}
+              {replacingUser
+                ? `🔄 Serah Terima / Ganti ${replacingUser.role}`
+                : currentEditUser
+                  ? '📝 Edit Data Pengguna'
+                  : '👤 Tambah Pengguna Baru'}
             </h2>
+
+            {replacingUser && (
+              <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 space-y-2">
+                <div className="font-semibold">
+                  Pejabat Lama: {replacingUser.name} (NIP: {replacingUser.nip})
+                </div>
+                <div className="text-xs text-amber-200/80">
+                  Akun pejabat lama akan otomatis dinonaktifkan agar riwayat dokumen lama tetap terjaga, dan pejabat pengganti di bawah ini akan didaftarkan untuk Satker <strong>{replacingUser.department}</strong>.
+                </div>
+                <div className="pt-1">
+                  <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Alasan Nonaktif Pejabat Lama</label>
+                  <input
+                    type="text"
+                    className="glass-input text-sm"
+                    value={inactiveReason}
+                    onChange={e => setInactiveReason(e.target.value)}
+                    placeholder="Contoh: Pindah Tugas / Mutasi ke OPD Lain"
+                  />
+                </div>
+              </div>
+            )}
             
             <form onSubmit={handleSave} className="space-y-6" autoComplete="off">
               <div>
@@ -492,10 +582,41 @@ export default function UserManagement() {
                 )}
               </div>
 
+              {currentEditUser && !replacingUser && (
+                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">Status Kepegawaian</label>
+                      <div className="text-[11px] text-slate-400">Nonaktifkan jika pejabat sudah pindah tugas/mutasi agar tidak terpilih pada dokumen baru.</div>
+                    </div>
+                    <select
+                      className="glass-input w-44 text-sm"
+                      value={isActive ? 'active' : 'inactive'}
+                      onChange={e => setIsActive(e.target.value === 'active')}
+                    >
+                      <option value="active" className="bg-slate-900 text-emerald-300">Aktif</option>
+                      <option value="inactive" className="bg-slate-900 text-amber-300">Nonaktif / Pindah</option>
+                    </select>
+                  </div>
+                  {!isActive && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Keterangan Nonaktif</label>
+                      <input
+                        type="text"
+                        className="glass-input text-sm"
+                        value={inactiveReason}
+                        onChange={e => setInactiveReason(e.target.value)}
+                        placeholder="Contoh: Pindah Tugas / Mutasi"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-end gap-4 pt-6 border-t border-white/10 mt-8">
                 <button 
                   type="button" 
-                  onClick={() => setShowForm(false)}
+                  onClick={() => { setShowForm(false); setReplacingUser(null); }}
                   className="btn-secondary px-6 py-2.5"
                 >
                   Batal
@@ -504,7 +625,7 @@ export default function UserManagement() {
                   type="submit" 
                   className="btn-primary px-8 py-2.5"
                 >
-                  {currentEditUser ? 'Simpan Perubahan' : 'Tambah Pengguna'}
+                  {replacingUser ? 'Nonaktifkan Lama & Simpan Pengganti' : currentEditUser ? 'Simpan Perubahan' : 'Tambah Pengguna'}
                 </button>
               </div>
             </form>

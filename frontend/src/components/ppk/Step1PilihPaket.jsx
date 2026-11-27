@@ -91,7 +91,15 @@ export default function Step1PilihPaket() {
     try {
       const t = new Date().getTime();
       const res = await fetch(`/api/sirup/satker/${idSatker}?tahun=${new Date().getFullYear()}&_t=${t}`);
-      const data = await res.json();
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(errText.trim() || `Server backend / proxy SIRUP tidak tersedia (HTTP ${res.status}). Silakan jalankan backend atau input paket secara manual.`);
+      }
+      const rawText = await res.text();
+      if (!rawText || !rawText.trim()) {
+        throw new Error('Server mengembalikan respon kosong. Pastikan layanan backend SIRUP aktif.');
+      }
+      const data = JSON.parse(rawText);
       const pkgs = data.packages || data.data || (Array.isArray(data) ? data : null);
       if (pkgs) {
         setSirupPackages(pkgs);
