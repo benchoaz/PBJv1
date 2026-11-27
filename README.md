@@ -1,6 +1,6 @@
-# PBJ - Proyek Baru Jawa
+# PBJ - Proyek Barang jasa
 
-Sistem manajemen proyek konstruksi pemerintah di Pulau Jawa.
+Sistem pengadaan barang & jasa pemerintah di Pulau Jawa.
 
 ## Tech Stack
 
