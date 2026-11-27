@@ -14,6 +14,10 @@ export const MAINTENANCE_TYPES = [
     description: 'Pemeliharaan berkala, servis rutin, tune-up, ganti oli, aki, ban, dan perbaikan kendaraan roda 2 dan roda 4.',
     defaultKbli: '45201 (Reparasi dan Perawatan Mobil) / 45407 (Reparasi dan Perawatan Sepeda Motor)',
     objekTitle: 'Daftar Objek Pemeliharaan (Kendaraan Dinas)',
+    providerEntityLabel: 'Nama Badan Usaha / Bengkel',
+    providerLeaderTitle: 'Pimpinan / Direktur Bengkel Rekanan',
+    materialStandardTitle: 'Standar Mutu Suku Cadang & Pelumas',
+    materialStandardDesc: 'Seluruh suku cadang (spare part), pelumas mesin/transmisi, dan bahan yang dipergunakan wajib dalam kondisi 100% baru dan memenuhi standar suku cadang asli pabrikan (OEM / Genuine Parts) atau berkualitas setara SNI demi menjamin keselamatan berkendara dan keandalan operasional dinas.',
     justifikasiLabel: 'Justifikasi Standar Suku Cadang & Oli',
     justifikasiPlaceholder: 'Contoh: Suku cadang dan pelumas yang digunakan mengacu pada suku cadang asli (OEM/Genuine Parts) atau setara mutu pabrikan demi keandalan, keselamatan, dan mempertahankan umur pakai kendaraan dinas.',
     defaultParams: {
@@ -42,7 +46,7 @@ export const MAINTENANCE_TYPES = [
       { id: 3, jenis: 'Roda 4', merekTipe: 'Toyota Avanza 1.3 G', tahun: '2020', nopol: 'N 1054 NP', jenisLayanan: 'Servis rutin berkala, oli mesin, filter, tune up, spooring', frekuensi: '3 Kali/Tahun' },
       { id: 4, jenis: 'Roda 4', merekTipe: 'Mitsubishi Colt L300', tahun: '2018', nopol: 'N 8042 NP', jenisLayanan: 'Servis mesin, sistem rem, kelistrikan, ganti oli', frekuensi: '3 Kali/Tahun' },
     ],
-    defaultSpesifikasiLayanan: `1. Lokasi Bengkel Penyedia memiliki jarak maksimal {jarakMaksimalBengkelKm} km dari Kantor Kecamatan Besuk guna efisiensi mobilitas dan percepatan respon perbaikan.
+    defaultSpesifikasiLayanan: `1. Lokasi Bengkel Penyedia memiliki jarak maksimal {jarakMaksimalBengkelKm} km dari kantor satuan kerja guna efisiensi mobilitas dan percepatan respon perbaikan.
 2. Mekanisme Pelaksanaan:
    a. Pemeriksaan awal (diagnosa) kondisi kendaraan bersama pejabat/petugas pemegang kendaraan.
    b. Penyedia menyusun estimasi biaya tertulis (rincian jasa dan suku cadang) untuk disetujui oleh PPK/PPTK.
@@ -73,6 +77,10 @@ export const MAINTENANCE_TYPES = [
     description: 'Pemeliharaan rutin gedung kantor, pengecatan, atap/plafon, lantai, sanitasi/plumbing, instalasi listrik, AC, dan taman.',
     defaultKbli: '43303 (Pengecatan dan Pemasangan Kaca) / 43211 (Instalasi Listrik) / 43221 (Instalasi Saluran Air/Plumbing) / 81210 (Jasa Kebersihan Umum Bangunan)',
     objekTitle: 'Daftar Objek Pemeliharaan (Gedung & Bangunan)',
+    providerEntityLabel: 'Nama Badan Usaha / Kontraktor',
+    providerLeaderTitle: 'Direktur / Penanggung Jawab',
+    materialStandardTitle: 'Standar Mutu Bahan Material & Keselamatan Kerja (K3)',
+    materialStandardDesc: 'Seluruh bahan material bangunan, cat, kelistrikan, dan komponen sanitasi yang dipergunakan wajib dalam kondisi 100% baru dan memenuhi standar mutu SNI atau berkualitas setara demi ketahanan bangunan, estetika perkantoran, serta keselamatan kerja (K3).',
     justifikasiLabel: 'Justifikasi Standar Bahan',
     justifikasiPlaceholder: 'Contoh: Bahan material yang digunakan mengacu pada standar mutu SNI atau setara dengan spesifikasi teknis bangunan gedung dinas demi ketahanan struktur dan estetika perkantoran.',
     defaultParams: {
@@ -122,13 +130,126 @@ export const MAINTENANCE_TYPES = [
     warningClassification: '⚠️ Pengingat Regulasi: Pastikan lingkup pekerjaan tergolong pemeliharaan rutin/berkala gedung (masuk kategori Jasa Lainnya), bukan renovasi struktural, penambahan ruang, atau pembangunan kembali yang masuk ranah Pekerjaan Konstruksi. Verifikasi terhadap pedoman teknis dinas terkait.'
   },
   {
+    id: 'ac',
+    label: 'Mesin Pendingin / AC (Air Conditioner)',
+    shortLabel: 'AC / Pendingin',
+    icon: 'Wind',
+    description: 'Pemeliharaan berkala, cuci unit indoor/outdoor, cek & isi freon (R32/R410A), perbaikan kebocoran pipa, kapasitor, dan modul AC.',
+    defaultKbli: '43224 (Instalasi Pendingin dan Ventilasi Udara)',
+    objekTitle: 'Daftar Objek Pemeliharaan (Unit AC)',
+    providerEntityLabel: 'Nama Badan Usaha / Penyedia Jasa AC',
+    providerLeaderTitle: 'Pimpinan / Penanggung Jawab Teknis',
+    materialStandardTitle: 'Standar Mutu Refrigeran (Freon) & Suku Cadang AC',
+    materialStandardDesc: 'Seluruh refrigeran/freon (R32/R410A sesuai spesifikasi unit), kapasitor, pipa tembaga, dan suku cadang AC yang digunakan wajib 100% baru, asli pabrikan (OEM) atau setara SNI, serta terjamin bebas kebocoran dan aman bagi kompresor.',
+    justifikasiLabel: 'Justifikasi Standar Refrigeran & Suku Cadang AC',
+    justifikasiPlaceholder: 'Contoh: Refrigeran/freon dan suku cadang AC wajib sesuai spesifikasi unit terpasang (R32/R410A) dan standar pabrikan demi menjaga efisiensi pendinginan dan keawetan kompresor.',
+    defaultParams: {
+      waktuPelaksanaanHari: 7,
+      slaResponPerbaikan: '1 x 24 jam sejak laporan kerusakan',
+      masaGaransi: '30 (tiga puluh) hari kalender',
+      metodePemilihan: 'E-Purchasing',
+      sistemKontrak: 'Harga Satuan',
+      dasarHukum: 'Peraturan Presiden tentang Pengadaan Barang/Jasa Pemerintah beserta petunjuk teknis yang berlaku',
+      regulasiThresholdText: 'Sesuai dengan ketentuan ambang batas nilai pengadaan barang/jasa pemerintah daerah yang berlaku',
+      dendaKeterlambatanPermil: 1,
+      jumlahPembandingSurvei: 3,
+    },
+    objekColumns: [
+      { key: 'merekTipe', label: 'Merek / Tipe AC', type: 'text', placeholder: 'Contoh: Daikin Split / Panasonic', default: '' },
+      { key: 'kapasitas', label: 'Kapasitas (PK)', type: 'text', placeholder: '1 PK / 1.5 PK / 2 PK', default: '1 PK', width: 'w-24' },
+      { key: 'lokasi', label: 'Ruang / Lokasi', type: 'text', placeholder: 'Ruang Pelayanan / Ruang Rapat', default: '' },
+      { key: 'jenisLayanan', label: 'Jenis Layanan', type: 'text', placeholder: 'Cuci AC, cek freon R32, bersihkan drainase', default: 'Servis cuci AC & cek tekanan freon' },
+      { key: 'frekuensi', label: 'Frekuensi / Jumlah', type: 'text', placeholder: '4 Kali/Tahun / 2 Unit', default: '1 Paket', width: 'w-28' },
+    ],
+    sampleObjects: [
+      { id: 1, merekTipe: 'Daikin Inverter Split', kapasitas: '1.5 PK', lokasi: 'Ruang Pelayanan Terpadu', jenisLayanan: 'Cuci evaporator & kondensor, cek ampere & tekanan freon R32, bersihkan saluran pembuangan', frekuensi: '4 Kali/Tahun' },
+      { id: 2, merekTipe: 'Panasonic Standard Split', kapasitas: '1 PK', lokasi: 'Ruang Kepala / Camat', jenisLayanan: 'Servis cuci AC berkala, cek kebocoran pipa & penambahan freon', frekuensi: '4 Kali/Tahun' },
+    ],
+    defaultSpesifikasiLayanan: `1. Lingkup Pekerjaan Pemeliharaan AC:
+   a. Pencucian unit indoor (evaporator, filter udara, blower, bak penampung air) dan unit outdoor (kondensor, kipas) menggunakan mesin jet cleaner bertekanan sesuai standar agar tidak merusak sirip aluminium.
+   b. Pembersihan dan pelancaran pipa pembuangan air kondensasi (drainase) guna mencegah kebocoran air di dalam ruangan.
+   c. Pemeriksaan tekanan refrigeran/freon (R32/R410A sesuai spesifikasi unit) dan pengukuran arus listrik (ampere) kompresor.
+   d. Pengencangan sambungan kabel kelistrikan serta pengecekan kebocoran pipa/flaring.
+2. Persetujuan Penggantian Komponen: Apabila ditemukan kerusakan komponen (kapasitor, modul PCB, sensor thermistor, atau pengisian ulang freon penuh), penyedia wajib mengonfirmasikan estimasi biaya kepada PPK sebelum penggantian.
+3. Waktu Pelaksanaan & Respon: Pekerjaan diselesaikan maksimal dalam {waktuPelaksanaanHari} hari kalender, dengan respon keluhan maksimal {slaResponPerbaikan}.
+4. Uji Fungsi & Garansi: Setelah servis selesai, dilakukan pengukuran suhu hembusan udara (dingin normal) dan uji operasi minimal 15 menit. Garansi hasil pekerjaan dan kebocoran freon berlaku minimal {masaGaransi} sejak BAST.
+5. Kualifikasi Penyedia: Memiliki NIB dengan KBLI {defaultKbli}, teknisi berpengalaman bersertifikat/kompeten di bidang tata udara, serta membawa peralatan kerja lengkap.`,
+    defaultJustifikasiMerek: `Jenis refrigeran (freon R32/R410A), oli kompresor, dan suku cadang pengganti wajib menyesuaikan spesifikasi teknis unit AC terpasang agar tidak merusak kompresor, menjaga efisiensi konsumsi listrik, serta mempertahankan masa pakai aset.`,
+    defaultKetentuanBAST: `Penyelesaian pekerjaan dan pembayaran dilaksanakan berdasarkan BAST yang dilampiri:
+1. Laporan hasil pemeriksaan per unit AC (tekanan freon, ampere, dan suhu sebelum/sesudah servis);
+2. Nota/Faktur rincian biaya jasa servis dan komponen pengganti (jika ada);
+3. Foto dokumentasi pelaksanaan pekerjaan per unit AC;
+4. Penyerahan komponen rusak yang diganti (jika ada penggantian suku cadang).`
+  },
+  {
+    id: 'it_perangkat',
+    label: 'Komputer, Laptop & Printer (Peralatan IT Kantor)',
+    shortLabel: 'Komputer & Printer',
+    icon: 'Monitor',
+    description: 'Pemeliharaan & perbaikan PC/Desktop, Laptop, Printer (inkjet/laser/dotmatrix), Scanner, dan UPS kantor.',
+    defaultKbli: '95110 (Reparasi Komputer dan Peralatan Sejenisnya) / 95120 (Reparasi Peralatan Komunikasi)',
+    objekTitle: 'Daftar Objek Pemeliharaan (Komputer, Laptop & Printer)',
+    providerEntityLabel: 'Nama Badan Usaha / Toko & Servis IT',
+    providerLeaderTitle: 'Pimpinan / Penanggung Jawab Teknis',
+    materialStandardTitle: 'Standar Mutu Suku Cadang IT, Tinta/Toner & Keamanan Data',
+    materialStandardDesc: 'Seluruh suku cadang komputer, laptop, dan printer (RAM, SSD, baterai, printhead, roller, fuser, tinta/toner) wajib 100% baru dan asli pabrikan (OEM / Genuine Parts). Penyedia wajib menjaga kerahasiaan data instansi serta melakukan backup sebelum perbaikan/instalasi ulang.',
+    justifikasiLabel: 'Justifikasi Standar Suku Cadang IT & Keamanan Data',
+    justifikasiPlaceholder: 'Contoh: Suku cadang IT dan tinta/toner printer mengacu pada standar OEM pabrikan guna menjaga keandalan perangkat kerja dan keamanan data kedinasan.',
+    defaultParams: {
+      waktuPelaksanaanHari: 7,
+      slaResponPerbaikan: '1 (satu) hari kerja diagnosa awal',
+      masaGaransi: '30 (tiga puluh) hari kalender',
+      metodePemilihan: 'E-Purchasing',
+      sistemKontrak: 'Harga Satuan',
+      dasarHukum: 'Peraturan Presiden tentang Pengadaan Barang/Jasa Pemerintah beserta petunjuk teknis yang berlaku',
+      regulasiThresholdText: 'Sesuai dengan ketentuan ambang batas nilai pengadaan barang/jasa pemerintah daerah yang berlaku',
+      dendaKeterlambatanPermil: 1,
+      jumlahPembandingSurvei: 3,
+    },
+    objekColumns: [
+      { key: 'jenisPerangkat', label: 'Jenis Perangkat', type: 'select', options: ['Printer', 'Komputer / PC', 'Laptop', 'Scanner / UPS'], default: 'Printer', width: 'w-28' },
+      { key: 'merekTipe', label: 'Merek / Tipe', type: 'text', placeholder: 'Contoh: Epson L3210 / Lenovo ThinkCentre', default: '' },
+      { key: 'kodeInventaris', label: 'No. Inventaris / SN', type: 'text', placeholder: 'Kode Barang / Serial Number', default: '', width: 'w-32' },
+      { key: 'keluhanLayanan', label: 'Keluhan / Jenis Layanan', type: 'text', placeholder: 'Head cleaning, ganti roller, upgrade SSD, bersihkan debu', default: 'Servis berkala & perbaikan' },
+      { key: 'lokasi', label: 'Ruang / Pengguna', type: 'text', placeholder: 'Ruang Pelayanan / Sekretariat', default: '' },
+    ],
+    sampleObjects: [
+      { id: 1, jenisPerangkat: 'Printer', merekTipe: 'Epson EcoTank L3210', kodeInventaris: 'INV-PRN-001', keluhanLayanan: 'Deep cleaning printhead, ganti pick-up roller, reset waste ink pad, uji cetak warna & hitam', lokasi: 'Ruang Pelayanan' },
+      { id: 2, jenisPerangkat: 'Komputer / PC', merekTipe: 'Lenovo ThinkCentre / All-in-One', kodeInventaris: 'INV-PC-004', keluhanLayanan: 'Pembersihan debu internal, ganti thermal paste CPU, pengecekan kesehatan SSD/HDD & OS', lokasi: 'Subbag Umum' },
+    ],
+    defaultSpesifikasiLayanan: `1. Diagnosa & Persetujuan Biaya:
+   a. Penyedia melakukan pemeriksaan awal (diagnosa) kondisi perangkat keras dan perangkat lunak bersama petugas/pemegang perangkat, dengan respon awal maksimal {slaResponPerbaikan}.
+   b. Apabila diperlukan penggantian komponen (printhead, roller, mainboard, baterai, SSD, RAM, power supply), penyedia wajib menyampaikan rincian estimasi biaya tertulis untuk disetujui PPK sebelum pengerjaan.
+2. Kewajiban Keamanan & Backup Data (Khusus Komputer/Laptop):
+   a. Penyedia wajib melakukan backup data penting milik instansi sebelum melakukan instalasi ulang sistem operasi atau penggantian media penyimpanan.
+   b. Penyedia dilarang keras menyalin, memindahkan, atau menyebarluaskan data/dokumen kedinasan di dalam perangkat kepada pihak mana pun.
+3. Lingkup Servis Printer & Perangkat Pendukung:
+   a. Pembersihan jalur kertas, sensor, dan printhead; kalibrasi cetak; serta uji cetak (nozzle check & test print dokumen) hingga hasil tajam dan bebas macet kertas.
+   b. Pembersihan debu internal PC/Laptop, penggantian thermal paste (bila diperlukan), dan pembaruan driver/antivirus resmi.
+4. Waktu Penyelesaian & Garansi:
+   - Pekerjaan diselesaikan maksimal dalam {waktuPelaksanaanHari} hari kalender.
+   - Garansi hasil servis dan suku cadang pengganti berlaku minimal {masaGaransi} sejak BAST.
+   - Komponen/suku cadang bekas yang diganti wajib diserahkan kembali kepada Pengurus Barang / PPK.
+5. Kualifikasi Penyedia: Memiliki NIB dengan KBLI {defaultKbli}, NPWP aktif, serta teknisi kompeten di bidang reparasi perangkat IT dan printer.`,
+    defaultJustifikasiMerek: `Suku cadang perangkat IT (SSD, RAM, baterai, power supply, printhead, roller) serta bahan habis pakai (tinta/toner) wajib menggunakan komponen asli pabrikan (OEM) atau berkualitas setara demi menjamin kompatibilitas, mencegah kerusakan lanjutan, dan menjaga keamanan data operasional kantor.`,
+    defaultKetentuanBAST: `Penyelesaian pekerjaan dan pembayaran dilaksanakan berdasarkan BAST yang dilampiri:
+1. Checklist hasil uji fungsi per perangkat (hasil test print untuk printer; uji nyala, suhu, dan keutuhan data untuk PC/Laptop);
+2. Nota/Faktur rincian biaya jasa servis dan suku cadang pengganti;
+3. Foto dokumentasi perangkat dan komponen yang diganti;
+4. Penyerahan fisik komponen bekas/rusak kepada Pengurus Barang / PPK.`
+  },
+  {
     id: 'lainnya',
-    label: 'Lainnya (Peralatan Kantor, AC, Kebersihan, Taman, dll.)',
+    label: 'Lainnya (Genset, Kebersihan, Taman, Peralatan Umum)',
     shortLabel: 'Lainnya / Umum',
     icon: 'Wrench',
-    description: 'Pemeliharaan umum peralatan kantor, mesin pendingin (AC), genset, penataan taman, dan jasa kebersihan berkala.',
+    description: 'Pemeliharaan umum genset, penataan taman, jasa kebersihan berkala, dan peralatan kantor lainnya.',
     defaultKbli: 'Sesuai dengan bidang pemeliharaan yang dilaksanakan',
     objekTitle: 'Daftar Objek Pemeliharaan',
+    providerEntityLabel: 'Nama Badan Usaha / Penyedia Jasa',
+    providerLeaderTitle: 'Pimpinan / Penanggung Jawab',
+    materialStandardTitle: 'Standar Mutu Suku Cadang & Bahan Penunjang',
+    materialStandardDesc: 'Seluruh suku cadang, komponen, dan bahan penunjang yang dipasang/digunakan wajib 100% baru, berkualitas standar pabrikan resmi (OEM) atau setara SNI, serta bebas dari barang tiruan/rekondisi/bekas.',
     justifikasiLabel: 'Justifikasi Standar Teknis Bahan / Suku Cadang',
     justifikasiPlaceholder: 'Contoh: Bahan/suku cadang yang digunakan mengacu pada spesifikasi teknis pabrikan demi keandalan fungsi peralatan.',
     defaultParams: {
@@ -212,7 +333,7 @@ export function formatTitleCase(str) {
  * Dapatkan konfigurasi jenis pemeliharaan berdasarkan ID
  */
 export function getMaintenanceConfig(typeId) {
-  return MAINTENANCE_TYPES.find(t => t.id === typeId) || MAINTENANCE_TYPES[2]; // default 'lainnya'
+  return MAINTENANCE_TYPES.find(t => t.id === typeId) || MAINTENANCE_TYPES[MAINTENANCE_TYPES.length - 1]; // default 'lainnya'
 }
 
 /**

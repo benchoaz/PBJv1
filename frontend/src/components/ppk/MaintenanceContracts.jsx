@@ -91,14 +91,14 @@ export function SpkMaintenanceDocument({
   const mConfig = getMaintenanceConfig(currentJenis);
 
   // Nomor dokumen
-  const nomorSpk = packageMetadata.nomor_spk || (packageMetadata.nomor_dpp ? packageMetadata.nomor_dpp.replace(/DPP/i, 'SPK') : '000.3.1/029/SPK/KEC.BESUK/2026');
-  const nomorDpp = packageMetadata.nomor_dpp || '000.3.1/029/DPP/KEC.BESUK/2026';
-  const tglSpk = formatTanggalIndo(packageMetadata.tanggal_spk || packageMetadata.tanggal_dpp || tanggalSurat);
+  const nomorSpk = packageMetadata.nomor_spk || '[Menunggu Nomor SPK]';
+  const nomorDpp = packageMetadata.nomor_dpp || '................................';
+  const tglSpk = packageMetadata.tanggal_spk ? formatTanggalIndo(packageMetadata.tanggal_spk) : formatTanggalIndo(tanggalSurat);
   const tglDpp = formatTanggalIndo(packageMetadata.tanggal_dpp || tanggalSurat);
   const tahunAnggaran = packageMetadata.tahun_anggaran || new Date().getFullYear();
 
-  const instansi = docSettings?.namaInstansi || currentUser?.department || 'Kecamatan Besuk';
-  const alamatInstansi = docSettings?.alamatLengkap || 'Jl. Raya Besuk Nomor 37 Besuk Probolinggo';
+  const instansi = docSettings?.namaInstansi || currentUser?.department || 'Satuan Kerja';
+  const alamatInstansi = docSettings?.alamatLengkap || '................................';
   const kotaSurat = docSettings?.kotaSurat || (instansi.toLowerCase().includes('besuk') ? 'Besuk' : 'Probolinggo');
 
   // Perhitungan Nilai Kontrak / HPS
@@ -115,14 +115,20 @@ export function SpkMaintenanceDocument({
   const terbilangKontrak = terbilang(nilaiKontrak);
 
   // Identitas Rekanan Penyedia Jasa
-  const vendorName = selectedPack?.vendorName || docSettings?.namaPenyedia || (currentJenis === 'kendaraan' ? 'Bengkel Sahabat Motor Mandiri' : 'CV. Mitra Prima Karya');
-  const vendorLeader = selectedPack?.vendorLeader || 'Bambang Irawan';
-  const vendorAddress = selectedPack?.vendorAddress || docSettings?.alamatPenyedia || 'Kecamatan Besuk, Kabupaten Probolinggo';
+  const vendorName = selectedPack?.vendorName || docSettings?.namaPenyedia || '.........................';
+  const vendorLeader = selectedPack?.vendorLeader || docSettings?.pimpinanPenyedia || '.........................';
+  const vendorAddress = selectedPack?.vendorAddress || docSettings?.alamatPenyedia || '.........................';
   const vendorKbli = dppSpecs.maintenanceParams?.kbli || mConfig.defaultKbli;
 
-  // Waktu & Garansi
-  const waktuPelaksanaan = dppSpecs.waktu || packageMetadata.waktu_penyelesaian || (currentJenis === 'kendaraan' ? '10 (Sepuluh) hari kalender' : '30 (Tiga Puluh) hari kalender');
-  const masaGaransi = dppSpecs.maintenanceParams?.masaGaransi || (currentJenis === 'gedung' ? '30 (tiga puluh) hari kalender' : '1 (satu) bulan atau 1.000 km');
+  // Waktu & Garansi (dinamis sesuai kategori pemeliharaan)
+  const defaultWaktu = mConfig.defaultParams?.waktuPelaksanaanHari
+    ? `${mConfig.defaultParams.waktuPelaksanaanHari} hari kalender`
+    : '14 (empat belas) hari kalender';
+  const waktuPelaksanaan = dppSpecs.waktu || packageMetadata.waktu_penyelesaian || defaultWaktu;
+  const masaGaransi = dppSpecs.maintenanceParams?.masaGaransi
+    || mConfig.defaultParams?.masaPemeliharaanHasilPekerjaan
+    || mConfig.defaultParams?.masaGaransi
+    || '30 (tiga puluh) hari kalender';
   const rawRup = getSafeNoSirupHelper(selectedPack, packageMetadata);
 
   return (
@@ -185,7 +191,7 @@ export function SpkMaintenanceDocument({
           </tr>
           <tr>
             <td className="border-none p-1"></td>
-            <td className="align-top border-none p-1 font-semibold">Nama Badan Usaha / Bengkel</td>
+            <td className="align-top border-none p-1 font-semibold">{mConfig.providerEntityLabel || 'Nama Badan Usaha / Penyedia Jasa'}</td>
             <td className="align-top border-none p-1">:</td>
             <td className="align-top border-none p-1 font-bold uppercase">{vendorName}</td>
           </tr>
@@ -270,7 +276,7 @@ export function SpkMaintenanceDocument({
         <div>
           <strong>2. Nilai Pekerjaan (Harga Kontrak):</strong>
           <p className="indent-6 mt-1">
-            Total nilai pekerjaan pemeliharaan yang disepakati adalah sebesar <strong>Rp {nilaiKontrak.toLocaleString('id-ID')}</strong> (<em>{terbilangKontrak} Rupiah</em>). Nilai tersebut telah memperhitungkan seluruh upah tenaga mekanik/teknisi terampil, biaya suku cadang/bahan orisinil, peralatan kerja, biaya operasional, keuntungan wajar penyedia, serta seluruh pajak yang berlaku sesuai ketentuan perundang-undangan perpajakan.
+            Total nilai pekerjaan pemeliharaan yang disepakati adalah sebesar <strong>Rp {nilaiKontrak.toLocaleString('id-ID')}</strong> (<em>{terbilangKontrak} Rupiah</em>). Nilai tersebut telah memperhitungkan seluruh upah tenaga teknis/pelaksana terampil, biaya suku cadang/bahan orisinil, peralatan kerja, biaya operasional, keuntungan wajar penyedia, serta seluruh pajak yang berlaku sesuai ketentuan perundang-undangan perpajakan.
           </p>
         </div>
 
@@ -282,10 +288,10 @@ export function SpkMaintenanceDocument({
         </div>
 
         <div>
-          <strong>4. Standar Mutu Suku Cadang &amp; Bukti Fisik Komponen Bekas:</strong>
+          <strong>4. {mConfig.materialStandardTitle || 'Standar Mutu Suku Cadang & Bukti Fisik Komponen Bekas'}:</strong>
           <ul className="list-disc pl-8 mt-1 space-y-1">
-            <li>Seluruh suku cadang (spare part), pelumas mesin/transmisi, dan bahan yang dipergunakan wajib dalam kondisi 100% baru dan memenuhi standar suku cadang asli pabrikan (OEM / Genuine Parts) atau berkualitas setara SNI demi menjamin keselamatan berkendara dan keandalan operasional dinas.</li>
-            <li>PIHAK KEDUA wajib mengumpulkan dan menyerahkan seluruh fisik suku cadang bekas (onderdil lama yang telah diganti) kepada Pengurus Barang / PPK PIHAK KESATU sebagai bukti fisik pertanggungjawaban penatausahaan aset Barang Milik Daerah (BMD).</li>
+            <li>{mConfig.materialStandardDesc || 'Seluruh suku cadang dan bahan yang dipergunakan wajib dalam kondisi 100% baru dan memenuhi standar pabrikan (OEM / Genuine Parts) atau setara SNI.'}</li>
+            <li>Apabila terdapat penggantian komponen/suku cadang, PIHAK KEDUA wajib mengumpulkan dan menyerahkan fisik suku cadang bekas yang telah diganti kepada Pengurus Barang / PPK PIHAK KESATU sebagai bukti fisik pertanggungjawaban penatausahaan aset Barang Milik Daerah (BMD).</li>
           </ul>
         </div>
 
@@ -370,17 +376,20 @@ export function SkpMaintenanceDocument({
   const currentJenis = dppSpecs?.jenisPemeliharaan || 'kendaraan';
   const mConfig = getMaintenanceConfig(currentJenis);
 
-  const nomorSkp = packageMetadata.nomor_skp || '001/SKP/BENGKEL/X/2026';
-  const nomorSpk = packageMetadata.nomor_spk || (packageMetadata.nomor_dpp ? packageMetadata.nomor_dpp.replace(/DPP/i, 'SPK') : '000.3.1/029/SPK/KEC.BESUK/2026');
-  const tglSurat = formatTanggalIndo(packageMetadata.tanggal_spk || packageMetadata.tanggal_dpp || tanggalSurat);
-  const instansi = docSettings?.namaInstansi || currentUser?.department || 'Kecamatan Besuk';
+  const nomorSkp = packageMetadata.nomor_skp || '[Menunggu Nomor SKP]';
+  const nomorSpk = packageMetadata.nomor_spk || '[Menunggu Nomor SPK]';
+  const tglSurat = packageMetadata.tanggal_spk ? formatTanggalIndo(packageMetadata.tanggal_spk) : formatTanggalIndo(tanggalSurat);
+  const instansi = docSettings?.namaInstansi || currentUser?.department || 'Satuan Kerja';
   const kotaSurat = docSettings?.kotaSurat || (instansi.toLowerCase().includes('besuk') ? 'Besuk' : 'Probolinggo');
 
-  const vendorName = selectedPack?.vendorName || docSettings?.namaPenyedia || (currentJenis === 'kendaraan' ? 'Bengkel Sahabat Motor Mandiri' : 'CV. Mitra Prima Karya');
-  const vendorLeader = selectedPack?.vendorLeader || 'Bambang Irawan';
-  const vendorAddress = selectedPack?.vendorAddress || docSettings?.alamatPenyedia || 'Kecamatan Besuk, Kabupaten Probolinggo';
+  const vendorName = selectedPack?.vendorName || docSettings?.namaPenyedia || '.........................';
+  const vendorLeader = selectedPack?.vendorLeader || docSettings?.pimpinanPenyedia || '.........................';
+  const vendorAddress = selectedPack?.vendorAddress || docSettings?.alamatPenyedia || '.........................';
   const vendorKbli = dppSpecs.maintenanceParams?.kbli || mConfig.defaultKbli;
-  const masaGaransi = dppSpecs.maintenanceParams?.masaGaransi || (currentJenis === 'gedung' ? '30 (tiga puluh) hari kalender' : '1 (satu) bulan atau 1.000 km');
+  const masaGaransi = dppSpecs.maintenanceParams?.masaGaransi
+    || mConfig.defaultParams?.masaPemeliharaanHasilPekerjaan
+    || mConfig.defaultParams?.masaGaransi
+    || '30 (tiga puluh) hari kalender';
 
   return (
     <div className="space-y-4 text-justify text-[12pt] font-['Arial',sans-serif] leading-relaxed">
@@ -410,7 +419,7 @@ export function SkpMaintenanceDocument({
           <tr>
             <td className="align-top border-none p-1 font-semibold">Jabatan</td>
             <td className="align-top border-none p-1">:</td>
-            <td className="align-top border-none p-1">Pimpinan / Direktur Bengkel Rekanan</td>
+            <td className="align-top border-none p-1">{mConfig.providerLeaderTitle || 'Pimpinan / Penanggung Jawab'}</td>
           </tr>
           <tr>
             <td className="align-top border-none p-1 font-semibold">Nama Badan Usaha / Usaha</td>
@@ -446,8 +455,8 @@ export function SkpMaintenanceDocument({
           Apabila dalam masa pemeliharaan tersebut di atas terjadi kerusakan kembali, penurunan fungsi, atau cacat mutu akibat kegagalan pengerjaan teknis maupun kerusakan suku cadang yang dipasang, kami sanggup dan bersedia melakukan pemeriksaan dan perbaikan ulang atau penggantian komponen tanpa memungut biaya tambahan apa pun (gratis/bebas biaya) selambat-lambatnya dalam waktu <strong>2 x 24 jam</strong> sejak diterimanya pemberitahuan resmi dari PPK/Pengurus Barang.
         </li>
         <li>
-          <strong>Jaminan Orisinalitas Suku Cadang &amp; Pelumas:</strong><br />
-          Kami menjamin bahwa seluruh suku cadang, pelumas mesin/transmisi, dan bahan penunjang yang dipasang/digunakan dalam pekerjaan pemeliharaan ini adalah 100% baru, berkualitas standar pabrikan resmi (OEM / Genuine Parts) atau setara SNI, serta bebas dari barang tiruan/rekondisi/bekas.
+          <strong>Jaminan Orisinalitas &amp; {mConfig.materialStandardTitle || 'Standar Mutu Suku Cadang'}:</strong><br />
+          {mConfig.materialStandardDesc || 'Kami menjamin bahwa seluruh suku cadang dan bahan penunjang yang dipasang/digunakan dalam pekerjaan pemeliharaan ini adalah 100% baru, berkualitas standar pabrikan resmi (OEM / Genuine Parts) atau setara SNI, serta bebas dari barang tiruan/rekondisi/bekas.'}
         </li>
         <li>
           <strong>Kepatuhan Penyerahan Komponen Bekas Pengelolaan BMD:</strong><br />
