@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import KopSurat from '../common/KopSurat';
 import {
   BAHP_TEMPLATE_TYPES,
   KOMPARASI_KRITERIA,
@@ -486,65 +487,16 @@ export default function BahpDocument({
     >
 
       {/* ╔══════════════════════════════════════════════╗
-          ║ KOP SURAT                                    ║
+          ║ KOP SURAT (Standar DPP)                      ║
           ╚══════════════════════════════════════════════╝ */}
       {docSettings.showKop !== false && (
-        <div className="w-full pb-3 mb-5" style={{ 
-          borderBottom: '4.5px solid black',
-          paddingBottom: '10px',
-          marginBottom: '20px'
-        }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <tbody>
-              <tr>
-                {/* Emblem Left Column */}
-                <td style={{ width: '15%', verticalAlign: 'middle', textAlign: 'center', paddingRight: '12px' }}>
-                  <div className="relative inline-block">
-                    {docSettings.logoType === 'pemda' ? (
-                      <img 
-                        src="https://upload.wikimedia.org/wikipedia/commons/2/25/Lambang_Kabupaten_Probolinggo.png" 
-                        alt="Logo Daerah" 
-                        style={{ maxHeight: '72px', maxWidth: '72px', objectFit: 'contain', display: 'inline-block' }} 
-                      />
-                    ) : docSettings.logoType === 'garuda' ? (
-                      <LogoGarudaPlaceholder />
-                    ) : docSettings.customLogo ? (
-                      <img 
-                        src={docSettings.customLogo} 
-                        alt="Logo Kustom" 
-                        style={{ maxHeight: '72px', maxWidth: '72px', objectFit: 'contain', display: 'inline-block' }} 
-                      />
-                    ) : (
-                      <img 
-                        src="https://upload.wikimedia.org/wikipedia/commons/2/25/Lambang_Kabupaten_Probolinggo.png" 
-                        alt="Logo Daerah" 
-                        style={{ maxHeight: '72px', maxWidth: '72px', objectFit: 'contain', display: 'inline-block' }} 
-                      />
-                    )}
-                  </div>
-                </td>
-                {/* Text Header Middle Column */}
-                <td style={{ width: '85%', textAlign: 'center', verticalAlign: 'middle' }}>
-                  <div style={{ fontWeight: 'bold', fontSize: '11pt', textTransform: 'uppercase', lineHeight: '1.2', letterSpacing: '0.04em', color: 'black' }}>
-                    {docSettings.namaPemda || 'PEMERINTAH KABUPATEN PROBOLINGGO'}
-                  </div>
-                  <div style={{ fontWeight: 'bold', fontSize: '13pt', textTransform: 'uppercase', lineHeight: '1.25', marginTop: '4px', color: 'black', whiteSpace: 'pre-line' }}>
-                    {(docSettings.namaInstansi || ukpbj || '').split(', ').map((part, idx, arr) => (
-                      <React.Fragment key={idx}>
-                        {part}{idx < arr.length - 1 ? ',' : ''}
-                        {idx < arr.length - 1 && <br />}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                  <div 
-                    style={{ fontSize: '8.5pt', marginTop: '6px', lineHeight: '1.35', color: '#0f172a' }}
-                    dangerouslySetInnerHTML={{ __html: formatAlamatKop(docSettings.alamatLengkap || docSettings.alamatInstansi || alamat) }}
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <KopSurat
+          docSettings={docSettings}
+          fallbackPemda="PEMERINTAH KABUPATEN PROBOLINGGO"
+          fallbackInstansi={ukpbj}
+          fallbackAlamat={alamat}
+          className="w-full mb-5"
+        />
       )}
 
       {/* ╔══════════════════════════════════════════════╗

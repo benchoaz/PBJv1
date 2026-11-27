@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_TEMPLATES } from '../TemplateSuratManager';
 import BahpDocument from '../pp/BahpDocument';
+import KopSurat from '../common/KopSurat';
 import { SpkMaintenanceDocument, SkpMaintenanceDocument } from './MaintenanceContracts';
 import {
   MAINTENANCE_TYPES,
@@ -2086,28 +2087,7 @@ export default function Step4TemplateSurat() {
  <div>
  {/* KOP SURAT DINAS / SATKER */}
  {docSettings.showKop && activeDocPreview !== 'bahp' && activeDocPreview !== 'skp' && (
- <div className="w-full mb-6" style={{ pageBreakInside: 'avoid', fontFamily: '"Times New Roman", Times, serif' }}>
- <table className="no-border" style={{ width: '100%', borderCollapse: 'collapse', borderBottom: '3px solid black', marginBottom: '2px' }}>
- <tbody>
- <tr>
- <td style={{ width: '15%', verticalAlign: 'middle', textAlign: 'center', paddingBottom: '10px' }}>
- <img 
- className="logo-instansi"
- src={docSettings.logoType === 'pemda' ? "https://upload.wikimedia.org/wikipedia/commons/2/25/Lambang_Kabupaten_Probolinggo.png" : docSettings.logoType === 'garuda' ? "https://upload.wikimedia.org/wikipedia/commons/2/29/Garuda_Pancasila_Coat_of_Arms_of_Indonesia.svg" : docSettings.customLogo ? docSettings.customLogo : "https://upload.wikimedia.org/wikipedia/commons/2/25/Lambang_Kabupaten_Probolinggo.png"}
- alt="Logo Instansi" 
- style={{ maxHeight: '76px', maxWidth: '76px', objectFit: 'contain', display: 'inline-block' }} 
- />
- </td>
- <td style={{ width: '85%', textAlign: 'center', verticalAlign: 'middle', paddingBottom: '10px' }}>
- <div style={{ fontWeight: 'bold', fontSize: '14pt', textTransform: 'uppercase', lineHeight: '1.2' }}>{docSettings.namaPemda}</div>
- <div style={{ fontWeight: 'bold', fontSize: '18pt', textTransform: 'uppercase', lineHeight: '1.2' }}>{docSettings.namaInstansi}</div>
- <div style={{ fontSize: '10pt', marginTop: '4px', fontStyle: 'italic' }}>{docSettings.alamatLengkap}</div>
- </td>
- </tr>
- </tbody>
- </table>
- <div style={{ width: '100%', borderBottom: '1px solid black' }}></div>
- </div>
+   <KopSurat docSettings={docSettings} />
  )}
 
  {/* DOCUMENT CONTENT */}

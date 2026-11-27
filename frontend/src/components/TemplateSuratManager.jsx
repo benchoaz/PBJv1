@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import KopSurat from './common/KopSurat';
 import { 
   FileText, 
   Settings, 
@@ -804,22 +805,41 @@ export default function TemplateSuratManager() {
     setExpandedCategories(prev => ({ ...prev, [cat]: !prev[cat] }));
   };
 
-  const handleSaveTemplate = () => {
-    setTemplates(prev => prev.map(t => {
+  const handleSaveTemplate = async () => {
+    const updatedTemplates = templates.map(t => {
       if (t.id === selectedTemplateId) {
-        return { 
-          ...t, 
-          content: activeTemplateContent, 
-          name: activeTemplateName, 
+        return {
+          ...t,
+          content: activeTemplateContent,
+          name: activeTemplateName,
           category: activeCategory,
-          isDefault: false 
+          isDefault: false,
         };
       }
       return t;
-    }));
+    });
+    setTemplates(updatedTemplates);
+    localStorage.setItem('pbj_templates', JSON.stringify(updatedTemplates));
     setEditMode(false);
-    
-    setNotification('Template surat berhasil disimpan ke database lokal!');
+
+    const effectiveSatkerId =
+      user?.idSatker || (user?.department ? user.department.replace(/\s+/g, '_').toLowerCase() : '67081');
+    if (effectiveSatkerId) {
+      try {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            key: `templates_satker_${effectiveSatkerId}`,
+            value: JSON.stringify(updatedTemplates),
+          }),
+        });
+      } catch (e) {
+        console.error('Failed to sync templates to backend', e);
+      }
+    }
+
+    setNotification('✅ Template surat berhasil disimpan ke sistem!');
     setTimeout(() => setNotification(''), 3000);
   };
 
@@ -1868,76 +1888,20 @@ export default function TemplateSuratManager() {
                     <span className="text-indigo-200">Preset Pemda</span>
                   </div>
 
-                  {/* OFFICIAL KOP SURAT GOVT PRESET */}
+                  {/* OFFICIAL KOP SURAT GOVT PRESET (Standar DPP) */}
                   {docSettings.showKop && (
-                    <div className="w-full mb-6 select-none relative group/kop" style={{ 
-                      pageBreakInside: 'avoid',
-                      borderBottom: '4.5px solid black',
-                      paddingBottom: '10px',
-                      marginBottom: '20px'
-                    }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                        <tbody>
-                          <tr>
-                            {/* Emblem Left Column - Clickable for Instant Upload! */}
-                            <td 
-                              style={{ width: '15%', verticalAlign: 'middle', textAlign: 'center', paddingRight: '12px', cursor: 'pointer' }}
-                              className="relative group/logo cursor-pointer hover:opacity-95 transition-all duration-200"
-                              onClick={() => fileInputRef.current?.click()}
-                              title="Klik untuk ganti/unggah logo daerah"
-                            >
-                              <div className="relative inline-block">
-                                {docSettings.logoType === 'pemda' ? (
-                                  <img 
-                                    src="https://upload.wikimedia.org/wikipedia/commons/2/25/Lambang_Kabupaten_Probolinggo.png" 
-                                    alt="Logo Daerah" 
-                                    style={{ maxHeight: '76px', maxWidth: '76px', objectFit: 'contain', display: 'inline-block' }} 
-                                  />
-                                ) : docSettings.logoType === 'garuda' ? (
-                                  <LogoGarudaPlaceholder />
-                                ) : docSettings.customLogo ? (
-                                  <img 
-                                    src={docSettings.customLogo} 
-                                    alt="Logo Kustom" 
-                                    style={{ maxHeight: '80px', maxWidth: '80px', objectFit: 'contain', display: 'inline-block' }} 
-                                  />
-                                ) : (
-                                  <LogoGarudaPlaceholder />
-                                )}
-                                
-                                {/* Hover overlay for WYSIWYG Upload - hidden during print */}
-                                <div className="absolute inset-0 bg-indigo-900/85 opacity-0 group-hover/logo:opacity-100 rounded-lg flex flex-col items-center justify-center transition-all duration-200 print:hidden text-white p-1 text-center border border-indigo-300/30">
-                                  <span className="text-[12px]">📤</span>
-                                  <span className="text-[8px] font-black tracking-wider leading-none mt-1 uppercase">UNGGAH<br/>LOGO</span>
-                                </div>
-                              </div>
-                              {/* Small print-hidden floating badge */}
-                              <div className="mt-1 print:hidden text-[7px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-full px-1.5 py-0.5 inline-flex items-center gap-0.5 hover:bg-indigo-100 transition-all select-none">
-                                <span>✏️</span> GANTI LOGO
-                              </div>
-                            </td>
-                            {/* Text Header Middle Column */}
-                            <td style={{ width: '85%', textAlign: 'center', verticalAlign: 'middle' }}>
-                              <div style={{ fontWeight: 'bold', fontSize: '11pt', textTransform: 'uppercase', lineHeight: '1.2', letterSpacing: '0.04em', color: 'black' }}>
-                                {docSettings.namaPemda}
-                              </div>
-                              <div style={{ fontWeight: 'bold', fontSize: '13pt', textTransform: 'uppercase', lineHeight: '1.25', marginTop: '4px', color: 'black', whiteSpace: 'pre-line' }}>
-                                {docSettings.namaInstansi.split(', ').map((part, idx, arr) => (
-                                  <React.Fragment key={idx}>
-                                    {part}{idx < arr.length - 1 ? ',' : ''}
-                                    {idx < arr.length - 1 && <br />}
-                                  </React.Fragment>
-                                ))}
-                              </div>
-                              <div 
-                                style={{ fontSize: '8.5pt', marginTop: '6px', lineHeight: '1.35', color: '#0f172a' }}
-                                dangerouslySetInnerHTML={{ __html: formatAlamatKop(docSettings.alamatLengkap) }}
-                              />
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
+                    <KopSurat
+                      docSettings={docSettings}
+                      className="w-full mb-6 select-none relative group/kop"
+                      onLogoClick={() => fileInputRef.current?.click()}
+                      logoTitle="Klik untuk ganti/unggah logo daerah"
+                      logoOverlay={
+                        <div className="absolute inset-0 bg-indigo-900/85 opacity-0 group-hover/logo:opacity-100 rounded-lg flex flex-col items-center justify-center transition-all duration-200 print:hidden text-white p-1 text-center border border-indigo-300/30">
+                          <span className="text-[12px]">📤</span>
+                          <span className="text-[8px] font-black tracking-wider leading-none mt-1 uppercase">UNGGAH<br/>LOGO</span>
+                        </div>
+                      }
+                    />
                   )}
 
                   {/* DOCUMENT BODY CONTENT */}
