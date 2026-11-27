@@ -690,9 +690,12 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
                 <button
                   type="button"
                   onClick={() => setActiveDocPreview('bahp')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${activeDocPreview === 'bahp' ? 'bg-white text-indigo-700 shadow-sm font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${activeDocPreview === 'bahp' ? 'bg-white text-indigo-700 shadow-sm font-bold' : 'text-slate-600 hover:text-slate-900'}`}
                 >
-                  BAHP
+                  <span>BAHP</span>
+                  {!(packageMetadata?.nomor_bahp || ['Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)'].includes(selectedPack?.status)) && (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-bold">Draft</span>
+                  )}
                 </button>
                 {isMaintenanceDoc && (
                   <>
@@ -701,50 +704,67 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
                       onClick={() => setActiveDocPreview('spk')}
                       className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${activeDocPreview === 'spk' ? 'bg-amber-500 text-white shadow-sm' : 'text-amber-800 bg-amber-50 hover:bg-amber-100'}`}
                     >
-                      🛠️ SPK
+                      <span>🛠️ SPK</span>
+                      {!['Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)'].includes(selectedPack?.status) && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-amber-200/80 text-amber-900">Draft</span>
+                      )}
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveDocPreview('skp')}
                       className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${activeDocPreview === 'skp' ? 'bg-emerald-600 text-white shadow-sm' : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100'}`}
                     >
-                      🛡️ SKP
+                      <span>🛡️ SKP</span>
+                      {!['Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)'].includes(selectedPack?.status) && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-emerald-200/80 text-emerald-900">Draft</span>
+                      )}
                     </button>
                   </>
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={() => window.location.href = '/admin/templates'}
-                className="bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold text-xs px-4 py-2 rounded-xl border border-sky-300 shadow-sm transition-all flex items-center gap-1.5"
-                title="Atur Logo dan Kop Surat secara global"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>Pengaturan Kop & Logo</span>
-              </button>
-              <button
-                onClick={() => window.print()}
-                className="bg-emerald-600 hover:bg-emerald-750 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors shadow-md shadow-emerald-600/10"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Cetak / Unduh PDF</span>
-              </button>
-              <button
-                onClick={handleExportWord}
-                className="bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors"
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                <span>Export Word (.doc)</span>
-              </button>
-              <button
-                onClick={() => setActiveDocPreview(null)}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-4 py-2 rounded-xl transition-all border border-slate-200 flex items-center gap-1"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                Tutup
-              </button>
-            </div>
+            {(() => {
+              const hasNeg = !!(packageMetadata?.nomor_bahp || ['Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)'].includes(selectedPack?.status));
+              const hasBahp = ['Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)'].includes(selectedPack?.status);
+              const isPhaseLocked = (activeDocPreview === 'bahp' && !hasNeg) || ((activeDocPreview === 'spk' || activeDocPreview === 'skp') && !hasBahp);
+              return (
+                <div className="flex items-center gap-3">
+                  <button 
+                    onClick={() => window.location.href = '/admin/templates'}
+                    className="bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold text-xs px-4 py-2 rounded-xl border border-sky-300 shadow-sm transition-all flex items-center gap-1.5"
+                    title="Atur Logo dan Kop Surat secara global"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    <span>Pengaturan Kop & Logo</span>
+                  </button>
+                  <button
+                    onClick={() => window.print()}
+                    disabled={isPhaseLocked}
+                    title={isPhaseLocked ? 'Lengkapi negosiasi/BAHP di Panel PP sebelum mencetak dokumen final' : 'Cetak atau unduh PDF'}
+                    className={`text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors shadow-md shadow-emerald-600/10 ${isPhaseLocked ? 'bg-slate-400 cursor-not-allowed opacity-70' : 'bg-emerald-600 hover:bg-emerald-750'}`}
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isPhaseLocked ? 'Menunggu Tahap PP' : 'Cetak / Unduh PDF'}</span>
+                  </button>
+                  <button
+                    onClick={handleExportWord}
+                    disabled={isPhaseLocked}
+                    title={isPhaseLocked ? 'Lengkapi negosiasi/BAHP di Panel PP sebelum export Word' : 'Export dokumen ke format Word'}
+                    className={`text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors ${isPhaseLocked ? 'bg-slate-400 cursor-not-allowed opacity-70' : 'bg-indigo-500 hover:bg-indigo-600'}`}
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>Export Word (.doc)</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveDocPreview(null)}
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-4 py-2 rounded-xl transition-all border border-slate-200 flex items-center gap-1"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    Tutup
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           {/* White Paper A4 Sheet */}
@@ -1031,8 +1051,8 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
  '{{tanggal_ba}}': '_______________________',
  '{{harga_penawaran}}': '_______________________',
  '{{harga_negosiasi}}': '_______________________',
- '{{nomor_bahp}}': packageMetadata?.nomor_bahp || (packageMetadata?.nomor_dpp ? packageMetadata.nomor_dpp.replace(/DPP/gi, 'BAHP') : nomorBase.replace('{nomor}', '112/BAHP')),
- '{{tanggal_bahp}}': formatTanggalIndo(packageMetadata?.tanggal_bahp || packageMetadata?.tanggal_dpp || tanggalSurat),
+ '{{nomor_bahp}}': packageMetadata?.nomor_bahp || '[Menunggu Nomor BAHP dari PP]',
+ '{{tanggal_bahp}}': packageMetadata?.tanggal_bahp ? formatTanggalIndo(packageMetadata.tanggal_bahp) : '[Menunggu Tanggal BAHP]',
  '{{nilai_hps}}': '_______________________',
  '{{nama_penyedia_terpilih}}': '_______________________',
  '{{harga_final}}': '_______________________',
@@ -1201,8 +1221,8 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
  '{{tanggal_ba}}': '_______________________',
  '{{harga_penawaran}}': '_______________________',
  '{{harga_negosiasi}}': '_______________________',
- '{{nomor_bahp}}': packageMetadata?.nomor_bahp || (packageMetadata?.nomor_dpp ? packageMetadata.nomor_dpp.replace(/DPP/gi, 'BAHP') : nomorBase.replace('{nomor}', '112/BAHP')),
- '{{tanggal_bahp}}': formatTanggalIndo(packageMetadata?.tanggal_bahp || packageMetadata?.tanggal_dpp || tanggalSurat),
+ '{{nomor_bahp}}': packageMetadata?.nomor_bahp || '[Menunggu Nomor BAHP dari PP]',
+ '{{tanggal_bahp}}': packageMetadata?.tanggal_bahp ? formatTanggalIndo(packageMetadata.tanggal_bahp) : '[Menunggu Tanggal BAHP]',
  '{{nilai_hps}}': '_______________________',
  '{{nama_penyedia_terpilih}}': '_______________________',
  '{{harga_final}}': '_______________________',

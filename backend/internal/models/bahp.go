@@ -42,27 +42,29 @@ type BahpDocument struct {
 	HasExceptions       bool      `json:"has_exceptions"`        // True jika ada item bermasalah
 	ExceptionNotes      string    `json:"exception_notes"`       // Catatan Penyimpangan DPP resmi
 	PPKApprovedContinue bool      `json:"ppk_approved_continue"` // True jika PPK approve tetap lanjut
+	ValidationJSON      string    `json:"validation_json"`       // JSON hasil validasi kewajaran harga & evaluasi PP (Seksi D/E/F)
 	Status              string    `json:"status"`                // "Draft" | "Final"
 	CreatedAt           time.Time `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 type BahpCreate struct {
-	DocumentNumber      string     `json:"document_number"`
+	DocumentNumber      string                 `json:"document_number"`
 	// Legacy single-vendor fields
-	VendorName          string     `json:"vendor_name"`
-	VendorAddress       string     `json:"vendor_address"`
-	CatalogURL          string     `json:"catalog_url"`
-	InitialPrice        float64    `json:"initial_price"`
-	NegotiatedPrice     float64    `json:"negotiated_price"`
-	ShippingCost        float64    `json:"shipping_cost"`
-	ScreenshotURL       string     `json:"screenshot_url"`
+	VendorName          string                 `json:"vendor_name"`
+	VendorAddress       string                 `json:"vendor_address"`
+	CatalogURL          string                 `json:"catalog_url"`
+	InitialPrice        float64                `json:"initial_price"`
+	NegotiatedPrice     float64                `json:"negotiated_price"`
+	ShippingCost        float64                `json:"shipping_cost"`
+	ScreenshotURL       string                 `json:"screenshot_url"`
 	// New multi-item fields
-	Items               []BahpItem `json:"items"`
-	PackageType         string     `json:"package_type"`
-	DeliveryLocation    string     `json:"delivery_location"`
-	HasExceptions       bool       `json:"has_exceptions"`
-	ExceptionNotes      string     `json:"exception_notes"`
-	PPKApprovedContinue bool       `json:"ppk_approved_continue"`
-	Status              string     `json:"status"`
+	Items               []BahpItem             `json:"items"`
+	PackageType         string                 `json:"package_type"`
+	DeliveryLocation    string                 `json:"delivery_location"`
+	HasExceptions       bool                   `json:"has_exceptions"`
+	ExceptionNotes      string                 `json:"exception_notes"`
+	PPKApprovedContinue bool                   `json:"ppk_approved_continue"`
+	ValidationConfig    map[string]interface{} `json:"validation_config"`
+	Status              string                 `json:"status"`
 }

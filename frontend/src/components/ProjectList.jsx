@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 
 const STATUS_CONFIG = {
-  'Draft':               { color: 'text-sky-700 bg-sky-50 border-sky-200',         dot: 'bg-sky-400',      label: 'Draft' },
-  'Terkirim ke PP':      { color: 'text-amber-700 bg-amber-50 border-amber-200',   dot: 'bg-amber-400',    label: 'Terkirim ke PP' },
-  'Disetujui PP':        { color: 'text-emerald-700 bg-emerald-50 border-emerald-200', dot: 'bg-emerald-400', label: 'Disetujui PP' },
-  'Menunggu TTD PPK':    { color: 'text-orange-700 bg-orange-50 border-orange-200', dot: 'bg-orange-400',  label: 'Menunggu TTD PPK' },
+  'Draft':                   { color: 'text-sky-700 bg-sky-50 border-sky-200',         dot: 'bg-sky-400',      label: 'Draft' },
+  'Terkirim ke PP':          { color: 'text-amber-700 bg-amber-50 border-amber-200',   dot: 'bg-amber-400',    label: 'Terkirim ke PP' },
+  'Disetujui PP':            { color: 'text-emerald-700 bg-emerald-50 border-emerald-200', dot: 'bg-emerald-400', label: 'Disetujui PP' },
+  'Menunggu TTD PPK':        { color: 'text-orange-700 bg-orange-50 border-orange-200', dot: 'bg-orange-400',  label: 'Menunggu TTD PPK' },
+  'Menunggu Arsip Inaproc':  { color: 'text-teal-700 bg-teal-50 border-teal-200',       dot: 'bg-teal-500',     label: 'Menunggu Arsip Inaproc' },
   'Selesai (Arsip Lengkap)': { color: 'text-violet-700 bg-violet-50 border-violet-200', dot: 'bg-violet-400', label: 'Selesai' },
 }
 
@@ -205,8 +206,8 @@ export default function ProjectList() {
   const visibleProjects = user?.role === 'PP' ? projects.filter(p => p.status !== 'Draft') : projects;
 
   const statusList = user?.role === 'PP' 
-    ? ['Semua', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Selesai (Arsip Lengkap)'] 
-    : ['Semua', 'Draft', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Selesai (Arsip Lengkap)'];
+    ? ['Semua', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)'] 
+    : ['Semua', 'Draft', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)'];
 
   const filtered = visibleProjects.filter(p => {
     const matchStatus = filterStatus === 'Semua' || p.status === filterStatus
@@ -459,7 +460,7 @@ export default function ProjectList() {
                 {filtered.map((project, idx) => {
                   let parsedData = {}
                   try { parsedData = JSON.parse(project.description || '{}') } catch (e) {}
-                  const isLocked = project.status === 'Terkirim ke PP' || project.status === 'Selesai' || project.status === 'Selesai (Arsip Lengkap)' || project.status === 'Selesai (Arsip Belum Lengkap)' || project.status === 'Selesai (Adendum)' || project.status === 'Verifikasi Adendum oleh PP' || project.status === 'Adendum Disetujui PP'
+                  const isLocked = project.status === 'Terkirim ke PP' || project.status === 'Menunggu Arsip Inaproc' || project.status === 'Selesai' || project.status === 'Selesai (Arsip Lengkap)' || project.status === 'Selesai (Arsip Belum Lengkap)' || project.status === 'Selesai (Adendum)' || project.status === 'Verifikasi Adendum oleh PP' || project.status === 'Adendum Disetujui PP'
                   const cfg = STATUS_CONFIG[project.status] || STATUS_CONFIG['Draft']
                   const tgl = project.created_at ? new Date(project.created_at).toLocaleDateString('id-ID', { day:'2-digit', month:'short', year:'numeric' }) : '-'
 
@@ -580,6 +581,16 @@ export default function ProjectList() {
                             >
                               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
                               TTD BAHP
+                            </button>
+                          )}
+                          {/* Quick-jump untuk Admin (dual-role PPK+PP) */}
+                          {user?.role === 'Admin' && (project.status === 'Terkirim ke PP' || project.status === 'Menunggu Arsip Inaproc') && (
+                            <button
+                              onClick={() => navigate(`/pp/panel?paketId=${project.id}`)}
+                              title="Lompat langsung ke Panel Pejabat Pengadaan"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 transition-colors border border-teal-200"
+                            >
+                              ⚡ Panel PP
                             </button>
                           )}
                           {!isLocked && (
@@ -823,14 +834,14 @@ export default function ProjectList() {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      status: 'Selesai (Arsip Lengkap)',
+                      status: 'Menunggu Arsip Inaproc',
                       description: JSON.stringify(updatedDesc)
                     })
                   });
                   if (!res.ok) throw new Error('Gagal menyimpan');
                   setPpkSignModal(null);
                   fetchProjects();
-                  alert('✅ BAHP telah ditandatangani PPK!\n\nDokumen sekarang berstatus Selesai (Arsip Lengkap).');
+                  alert('✅ BAHP telah ditandatangani PPK!\n\nStatus paket: Menunggu Arsip Inaproc. Silakan unggah & segel dokumen Inaproc di Panel PP untuk menyelesaikan paket.');
                 } catch(e) {
                   alert('Gagal menyimpan: ' + e.message);
                 } finally {

@@ -67,7 +67,7 @@ export default function ProcurementPanel() {
         if (paketIdUrl) {
           incomingPack = projects.find(p => p.id == paketIdUrl && p.status !== 'Draft');
         } else {
-          incomingPack = projects.find(p => p.status === 'Terkirim ke PP' || p.status === 'Disetujui PP' || p.status === 'Selesai (Arsip Lengkap)');
+          incomingPack = projects.find(p => p.status === 'Terkirim ke PP' || p.status === 'Disetujui PP' || p.status === 'Menunggu Arsip Inaproc' || p.status === 'Selesai (Arsip Lengkap)');
         }
 
         if (incomingPack) {
@@ -3166,6 +3166,11 @@ export default function ProcurementPanel() {
               <button 
                 onClick={async () => {
                   const activeItems = getPackageItems(submittedPack).filter(i => checkedItems[i.no]);
+                  if (activeItems.length === 0) {
+                    dialog.warning('Tidak ada item aktif yang dicentang untuk diterbitkan BAHP.');
+                    return;
+                  }
+
                   let hasEmpty = false;
                   activeItems.forEach(i => {
                     const n = negotiatedItems[i.no] || {};
@@ -3180,6 +3185,15 @@ export default function ProcurementPanel() {
                     dialog.warning('Mohon lengkapi Nama Vendor, Harga Tayang Katalog, dan Harga Negosiasi Satuan untuk seluruh item yang dicentang sebelum menerbitkan BAHP.');
                     return;
                   }
+
+                  const hasExceptions = activeItems.some(i => {
+                    const nego = negotiatedItems[i.no] || {};
+                    return nego.itemStatus === 'Stok Kurang' || nego.itemStatus === 'Tidak Tersedia';
+                  });
+                  if (hasExceptions && !ppkApprovedContinue && !exceptionNotes.trim()) {
+                    dialog.warning('Ada produk bermasalah (Stok Kurang / Tidak Tersedia). Mohon isi Catatan Penyimpangan DPP dan centang persetujuan PPK terlebih dahulu.');
+                    return;
+                  }
                   
                   try {
                     const firstVendor = negotiatedItems[activeItems[0].no]?.vendor || activeItems[0]?.vendor || activeItems[0]?.dppVendor || 'Penyedia e-Katalog';
@@ -3190,8 +3204,48 @@ export default function ProcurementPanel() {
                       totalNego += (parseFloat(n.price) || 0) * i.qty;
                       totalOngkir += (parseFloat(n.ongkir) || 0);
                     });
+
+                    const bahpItemsPayload = activeItems.map(item => {
+                      const nego = negotiatedItems[item.no] || {};
+                      const params = searchParams[item.no] || {};
+                      return {
+                        item_name: item.name,
+                        qty: item.qty,
+                        qty_confirmed: parseFloat(nego.qtyConfirmed || item.qty) || item.qty,
+                        unit: item.unit || '',
+                        vendor_name: nego.vendor || item.vendor || item.dppVendor || '',
+                        catalog_url: params.link || nego.linkSelected || item.link || '',
+                        screenshot_url: nego.screenshotUrl || '',
+                        initial_price: parseFloat(nego.tayang || item.katalogPrice || item.price || 0),
+                        negotiated_price: parseFloat(nego.price || 0),
+                        shipping_cost: parseFloat(nego.ongkir || 0),
+                        status: nego.itemStatus || 'Tersedia',
+                        pp_notes: nego.ppNotes || '',
+                        comparator_vendor: nego.compareVendor || '',
+                        comparator_price: parseFloat(nego.comparePrice || 0),
+                        comparator_url: nego.linkCompare1 || ''
+                      };
+                    });
+
+                    const validationConfigPayload = {
+                      template_id: bahpTemplateId,
+                      spec_equal: specEqual,
+                      spec_equal_note: specEqualNote,
+                      price_checklist: priceChecklist,
+                      delivery_agreement: deliveryAgreement,
+                      warranty_agreement: warrantyAgreement,
+                      payment_terms: paymentTerms,
+                      delivery_zone: docSettings.deliveryZone || 'Zona 1',
+                      vendor_rating: vendorRating,
+                      vendor_rating_status: vendorRatingStatus,
+                      vendor_rating_note: vendorRatingNote,
+                      quality_rating: qualityRating,
+                      delivery_rating: deliveryRating,
+                      communication_rating: communicationRating,
+                      chat_notes: chatNotes
+                    };
                     
-                    // 1. Simpan BAHP ke database
+                    // 1. Simpan BAHP beserta rincian item & hasil validasi Seksi D/E/F ke database
                     const bahpData = {
                       document_number: `027 / ${Math.floor(Math.random() * 100) + 10} / PP / 437.82 / 2026`,
                       vendor_name: firstVendor,
@@ -3201,6 +3255,14 @@ export default function ProcurementPanel() {
                       negotiated_price: totalNego,
                       shipping_cost: totalOngkir,
                       screenshot_url: '',
+                      items: bahpItemsPayload,
+                      package_type: packageType,
+                      delivery_location: deliveryLocation,
+                      has_exceptions: hasExceptions,
+                      exception_notes: exceptionNotes,
+                      ppk_approved_continue: ppkApprovedContinue,
+                      validation_config: validationConfigPayload,
+                      status: 'Final'
                     };
                     
                     const bahpRes = await fetch(`/api/projects/${submittedPack.id}/bahp`, {
@@ -3208,12 +3270,15 @@ export default function ProcurementPanel() {
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(bahpData)
                     });
-                    if (!bahpRes.ok) throw new Error('Gagal menyimpan BAHP ke database');
+                    if (!bahpRes.ok) {
+                      const errBody = await bahpRes.json().catch(() => ({}));
+                      throw new Error(errBody.error || 'Gagal menyimpan BAHP ke database');
+                    }
 
                     // 2. Simpan docSettings (TTD PP) ke deskripsi proyek & ubah status ke 'Menunggu TTD PPK'
                     let existingDesc = {};
                     try { existingDesc = JSON.parse(submittedPack.description || '{}'); } catch(e) {}
-                    const updatedDesc = { ...existingDesc, docSettings };
+                    const updatedDesc = { ...existingDesc, docSettings, validationConfig: validationConfigPayload };
                     const statusRes = await fetch(`/api/projects/${submittedPack.id}`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
@@ -3228,8 +3293,7 @@ export default function ProcurementPanel() {
                     alert('✅ BAHP berhasil diterbitkan!\n\nDokumen telah diteruskan ke Pejabat Pembuat Komitmen (PPK) untuk ditandatangani. Status paket: Menunggu TTD PPK.');
                   } catch (err) {
                     console.error(err);
-                    setActiveTab('docs');
-                    alert('BAHP dibuat, tapi ada peringatan: ' + err.message);
+                    alert('❌ Gagal menerbitkan BAHP: ' + err.message);
                   }
                 }}
                 className="btn-primary text-sm font-bold py-3.5 px-8 shadow-md hover:shadow-lg transition-all flex items-center gap-2 rounded-xl"
@@ -3349,6 +3413,15 @@ export default function ProcurementPanel() {
               >
                 {isRefiningBahp ? 'Memproses AI...' : 'Sempurnakan dengan AI'}
               </button>
+              {user?.role === 'Admin' && (
+                <button
+                  onClick={() => { window.location.href = '/'; }}
+                  className="bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-3 py-2 rounded-lg transition-all flex items-center gap-1.5 shadow-sm"
+                  title="Kembali ke Daftar Paket untuk TTD BAHP sebagai PPK"
+                >
+                  <span>⚡ Ke Daftar Paket (TTD PPK)</span>
+                </button>
+              )}
               <button
                 onClick={() => window.print()}
                 className="bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold px-3 py-2 rounded-lg transition-all"

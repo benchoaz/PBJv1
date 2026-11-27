@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { usePPK } from './PPKContext';
 import { Save } from 'lucide-react';
 import { dialog } from '../../utils/dialog';
@@ -35,9 +36,93 @@ export default function Step5Review() {
     dppSpecs, setDppSpecs, currentProjectId
   } = usePPK();
 
+  const navigate = useNavigate();
   const [isSigned, setIsSigned] = useState(false);
+  const [isSending, setIsSending] = useState(false);
   const anggaranTersedia = selectedPack?.pagu || 0;
   const isOverBudget = !isHpsExemptSelected && anggaranTersedia > 0 && parseInt(hpsValue || 0) > anggaranTersedia;
+
+  const handleSendToPP = async (jumpToPanel = false) => {
+    const confirmed = await dialog.confirm('Anda yakin ingin menyerahkan dan mengunci dokumen ini untuk PP?');
+    if (!confirmed) return;
+
+    const finalizedItems = getPackageItems(selectedPack)
+      .filter(item => {
+        const qty = item.qty === '' ? 0 : (item.qty || 0);
+        return qty > 0;
+      })
+      .map((item) => {
+        const surveyProduct = surveyData?.products?.find(p => p.name === item.name);
+        const unitHpsPrice = surveyProduct?.price !== undefined ? surveyProduct.price : item.price;
+        return {
+          ...item,
+          qty: item.qty === '' ? 0 : (item.qty || 0),
+          name: surveyProduct?.name || item.name,
+          price: unitHpsPrice,
+          dpa_price: item.price,
+          paguDpa: item.price,
+          katalogPrice: surveyProduct?.price || unitHpsPrice,
+          vendor: surveyProduct?.vendor || '',
+          link: surveyProduct?.link || '',
+          img: surveyProduct?.img || ''
+        };
+      });
+
+    const submittedData = {
+      packName: selectedPack?.packName,
+      pagu: selectedPack?.pagu,
+      mak: selectedPack?.mak,
+      volume: selectedPack?.volume,
+      spesifikasi: selectedPack?.spesifikasi,
+      hpsValue: isHpsExemptSelected ? 'Dikecualikan (Bebas HPS)' : hpsValue,
+      techSpecs: techSpecs,
+      dpaName: dpaName,
+      items: finalizedItems,
+      senderName: currentUser?.name || '',
+      senderNip: currentUser?.nip || '',
+      senderDepartment: currentUser?.department || '',
+      sentDate: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }),
+      dppSpecs: dppSpecs,
+      selectedTplId: selectedTplId,
+      selectedNdTplId: selectedNdTplId,
+      packageMetadata: packageMetadata
+    };
+
+    setIsSending(true);
+    try {
+      const res = await fetch(currentProjectId ? `/api/projects/${currentProjectId}` : '/api/projects', {
+        method: currentProjectId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: submittedData.packName,
+          budget: submittedData.pagu || 0,
+          idSatker: satkerId || '',
+          status: 'Terkirim ke PP',
+          description: JSON.stringify(submittedData)
+        })
+      });
+      if (!res.ok) throw new Error('Gagal mengirim ke PP');
+      const saved = await res.json();
+      const targetProjectId = currentProjectId || saved?.id || saved?.data?.id;
+
+      // Kunci komitmen anggaran otomatis saat mengirim ke PP
+      if (targetProjectId) {
+        await fetch(`/api/projects/${targetProjectId}/finalize`, { method: 'POST' }).catch(() => {});
+      }
+
+      if (jumpToPanel && targetProjectId) {
+        navigate(`/pp/panel?paketId=${targetProjectId}`);
+      } else if (jumpToPanel) {
+        navigate('/pp/panel');
+      } else {
+        alert('✅ Dokumen berhasil dikirim ke PP & komitmen anggaran telah dikunci!');
+      }
+    } catch (e) {
+      alert('Error: ' + e.message);
+    } finally {
+      setIsSending(false);
+    }
+  };
 
   return (
     <>
@@ -91,79 +176,22 @@ export default function Step5Review() {
               <span>Simpan Paket</span>
             </button>
             <button
-              onClick={async () => {
-                const confirmed = await dialog.confirm('Anda yakin ingin menyerahkan dan mengunci dokumen ini untuk PP?');
-                if (confirmed) {
-                  const finalizedItems = getPackageItems(selectedPack)
-                    .filter(item => {
-                      const qty = item.qty === '' ? 0 : (item.qty || 0);
-                      return qty > 0;
-                    })
-                    .map((item, idx) => {
-                      const surveyProduct = surveyData?.products?.find(p => p.name === item.name);
-                      const unitHpsPrice = surveyProduct?.price !== undefined ? surveyProduct.price : item.price;
-                      return {
-                        ...item,
-                        qty: item.qty === '' ? 0 : (item.qty || 0),
-                        name: surveyProduct?.name || item.name,
-                        price: unitHpsPrice,
-                        dpa_price: item.price,
-                        paguDpa: item.price,
-                        katalogPrice: surveyProduct?.price || unitHpsPrice,
-                        vendor: surveyProduct?.vendor || '',
-                        link: surveyProduct?.link || '',
-                        img: surveyProduct?.img || ''
-                      };
-                    });
-                  
-                  const submittedData = {
-                    packName: selectedPack?.packName,
-                    pagu: selectedPack?.pagu,
-                    mak: selectedPack?.mak,
-                    volume: selectedPack?.volume,
-                    spesifikasi: selectedPack?.spesifikasi,
-                    hpsValue: isHpsExemptSelected ? 'Dikecualikan (Bebas HPS)' : hpsValue,
-                    techSpecs: techSpecs,
-                    dpaName: dpaName,
-                    items: finalizedItems,
-                    senderName: currentUser?.name || '',
-                    senderNip: currentUser?.nip || '',
-                    senderDepartment: currentUser?.department || '',
-                    sentDate: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }),
-                    dppSpecs: dppSpecs,
-                    selectedTplId: selectedTplId,
-                    selectedNdTplId: selectedNdTplId,
-                    packageMetadata: packageMetadata
-                  }
-                  
-
-                  // SAVE DIRECTLY TO DB INSTEAD OF LOCALSTORAGE
-                  fetch(currentProjectId ? `/api/projects/${currentProjectId}` : '/api/projects', {
-                    method: currentProjectId ? 'PUT' : 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      name: submittedData.packName,
-                      budget: submittedData.pagu || 0,
-                      idSatker: satkerId || '',
-                      status: 'Terkirim ke PP',
-                      description: JSON.stringify(submittedData)
-                    })
-                  }).then(res => {
-                    if (res.ok) {
-                      alert('✅ Dokumen berhasil dikirim ke PP!');
-                    } else {
-                      alert('Gagal mengirim ke PP');
-                    }
-                  }).catch(e => {
-                    alert('Error: ' + e.message);
-                  });
-
-                }
-              }}
-              disabled={step < 4}
+              className={`bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 rounded-xl font-bold transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50 pointer-events-auto ${(step < 4 || isSending) ? 'opacity-50 cursor-not-allowed' : ''}`}
+              onClick={() => handleSendToPP(false)}
+              disabled={step < 4 || isSending}
             >
-              Kirim DPP ke PP
+              {isSending ? 'Mengirim...' : 'Kirim DPP ke PP'}
             </button>
+            {currentUser?.role === 'Admin' && (
+              <button
+                className={`bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-md shadow-teal-600/20 disabled:opacity-50 pointer-events-auto flex items-center gap-1.5 ${(step < 4 || isSending) ? 'opacity-50 cursor-not-allowed' : ''}`}
+                onClick={() => handleSendToPP(true)}
+                disabled={step < 4 || isSending}
+                title="Kirim DPP, kunci anggaran, lalu langsung buka Panel PP"
+              >
+                <span>⚡ Kirim &amp; Buka Panel PP</span>
+              </button>
+            )}
           </div>
 
     </>

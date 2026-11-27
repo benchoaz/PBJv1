@@ -902,10 +902,6 @@ export default function Step4TemplateSurat() {
                           setPackageMetadata(prev => {
                             const next = { ...prev, nomor_dpp: val };
                             if (val.includes('DPP')) {
-                              const prevBahpExpected = (prev.nomor_dpp || '').replace(/DPP/gi, 'BAHP');
-                              if (!prev.nomor_bahp || prev.nomor_bahp === prevBahpExpected) {
-                                next.nomor_bahp = val.replace(/DPP/gi, 'BAHP');
-                              }
                               const prevNdExpected = (prev.nomor_dpp || '').replace(/DPP/gi, 'ND');
                               if (!prev.nomor_nd || prev.nomor_nd === prevNdExpected) {
                                 next.nomor_nd = val.replace(/DPP/gi, 'ND');
@@ -929,7 +925,6 @@ export default function Step4TemplateSurat() {
                             ...prev, 
                             tanggal_dpp: val,
                             tanggal_nd: prev.tanggal_nd || val,
-                            tanggal_bahp: prev.tanggal_bahp || val,
                           }));
                         }} 
                         className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none transition-colors" 
@@ -2352,8 +2347,8 @@ export default function Step4TemplateSurat() {
  '{{tanggal_ba}}': '_______________________',
  '{{harga_penawaran}}': '_______________________',
  '{{harga_negosiasi}}': '_______________________',
- '{{nomor_bahp}}': packageMetadata.nomor_bahp || (packageMetadata.nomor_dpp ? packageMetadata.nomor_dpp.replace(/DPP/gi, 'BAHP') : nomorBase.replace('{nomor}', '112/BAHP')),
- '{{tanggal_bahp}}': formatTanggalIndo(packageMetadata.tanggal_bahp || packageMetadata.tanggal_dpp, tanggalSurat),
+ '{{nomor_bahp}}': packageMetadata.nomor_bahp || '[Menunggu Nomor BAHP dari PP]',
+ '{{tanggal_bahp}}': packageMetadata.tanggal_bahp ? formatTanggalIndo(packageMetadata.tanggal_bahp, tanggalSurat) : '[Menunggu Tanggal BAHP]',
  '{{nilai_hps}}': '_______________________',
  '{{nama_penyedia_terpilih}}': '_______________________',
  '{{harga_final}}': '_______________________',
@@ -2494,8 +2489,8 @@ export default function Step4TemplateSurat() {
  '{{tanggal_ba}}': '_______________________',
  '{{harga_penawaran}}': '_______________________',
  '{{harga_negosiasi}}': '_______________________',
- '{{nomor_bahp}}': packageMetadata.nomor_bahp || (packageMetadata.nomor_dpp ? packageMetadata.nomor_dpp.replace(/DPP/gi, 'BAHP') : nomorBase.replace('{nomor}', '112/BAHP')),
- '{{tanggal_bahp}}': formatTanggalIndo(packageMetadata.tanggal_bahp || packageMetadata.tanggal_dpp, tanggalSurat),
+ '{{nomor_bahp}}': packageMetadata.nomor_bahp || '[Menunggu Nomor BAHP dari PP]',
+ '{{tanggal_bahp}}': packageMetadata.tanggal_bahp ? formatTanggalIndo(packageMetadata.tanggal_bahp, tanggalSurat) : '[Menunggu Tanggal BAHP]',
  '{{nilai_hps}}': '_______________________',
  '{{nama_penyedia_terpilih}}': '_______________________',
  '{{harga_final}}': '_______________________',

@@ -94,6 +94,26 @@ func (h *BahpHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Enforce server-side exception gate: if any item has Stok Kurang / Tidak Tersedia, require exception notes or PPK approval
+	hasExceptions := req.HasExceptions
+	for _, it := range req.Items {
+		if it.Status == "Stok Kurang" || it.Status == "Tidak Tersedia" {
+			hasExceptions = true
+			break
+		}
+	}
+	if hasExceptions && !req.PPKApprovedContinue && strings.TrimSpace(req.ExceptionNotes) == "" {
+		writeError(w, http.StatusBadRequest, "Ada item bermasalah (Stok Kurang/Tidak Tersedia). Catatan Penyimpangan DPP atau persetujuan PPK wajib diisi.")
+		return
+	}
+
+	validationJSON := "{}"
+	if len(req.ValidationConfig) > 0 {
+		if vb, err := json.Marshal(req.ValidationConfig); err == nil {
+			validationJSON = string(vb)
+		}
+	}
+
 	// Auto-detect package type if not provided
 	packageType := req.PackageType
 	if packageType == "" {
@@ -119,9 +139,10 @@ func (h *BahpHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ItemsJSON:           itemsJSON,
 		PackageType:         packageType,
 		DeliveryLocation:    req.DeliveryLocation,
-		HasExceptions:       req.HasExceptions,
+		HasExceptions:       hasExceptions,
 		ExceptionNotes:      req.ExceptionNotes,
 		PPKApprovedContinue: req.PPKApprovedContinue,
+		ValidationJSON:      validationJSON,
 		Status:              status,
 	}
 
