@@ -54,6 +54,15 @@ function ProcurementPreparationContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paketId]);
 
+  // Sinkronkan URL dengan ?paketId=<id> segera setelah proyek baru pertama kali tersimpan,
+  // agar refresh halaman (F5) tidak me-reset dan membuat duplikat proyek baru.
+  useEffect(() => {
+    if (!paketId && currentProjectId) {
+      fetchedIdRef.current = String(currentProjectId);
+      navigate(`/ppk/persiapan?paketId=${currentProjectId}`, { replace: true });
+    }
+  }, [paketId, currentProjectId, navigate]);
+
   useEffect(() => {
     if (!user) {
       navigate('/login');
