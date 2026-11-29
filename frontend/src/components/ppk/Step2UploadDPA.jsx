@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { usePPK } from './PPKContext';
 import { FileText, CheckCircle2, Edit3, Trash2, PlusCircle, AlertTriangle, XCircle, Loader2, RefreshCw, Zap, Sparkles, FolderOpen, Save, Check, Link } from 'lucide-react';
 import SmartRAKGrid from './SmartRAKGrid';
@@ -731,11 +732,11 @@ export default function Step2UploadDPA() {
               </div>
             </div>
 
-            <div className="w-full">
-              <table className="w-full text-left border-collapse block md:table md:min-w-[1000px]">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full text-left border-collapse block md:table">
                 <thead className="hidden md:table-header-group bg-slate-50/70">
-                  <tr className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    <th className="px-5 py-3 w-[40px] text-center border-b border-slate-200">
+                  <tr className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="px-3 py-3 w-10 text-center border-b border-slate-200">
                       <input 
                         type="checkbox" 
                         className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
@@ -750,11 +751,11 @@ export default function Step2UploadDPA() {
                         title="Pilih Semua"
                       />
                     </th>
-                    <th className="px-5 py-3 w-[140px] border-b border-slate-200">Tingkat Keyakinan</th>
-                    <th className="px-5 py-3 w-[200px] border-b border-slate-200">Kode Rekening</th>
-                    <th className="px-5 py-3 min-w-[300px] border-b border-slate-200">Uraian Rekening</th>
-                    <th className="px-5 py-3 text-right w-[160px] border-b border-slate-200">Pagu DPA</th>
-                    <th className="px-5 py-3 text-center w-[180px] border-b border-slate-200">Aksi / Status</th>
+                    <th className="px-3 py-3 w-[105px] border-b border-slate-200">Keyakinan</th>
+                    <th className="px-3 py-3 w-[175px] border-b border-slate-200">Kode Rekening</th>
+                    <th className="px-3 py-3 min-w-[200px] border-b border-slate-200">Uraian Rekening</th>
+                    <th className="px-3 py-3 text-right w-[150px] border-b border-slate-200">Pagu DPA</th>
+                    <th className="px-3 py-3 text-center w-[215px] border-b border-slate-200">Status &amp; Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="block md:table-row-group text-sm">
@@ -768,7 +769,7 @@ export default function Step2UploadDPA() {
                     return (
                       <tr key={index} className={`block md:table-row bg-white border border-slate-200 md:border-x-0 md:border-t-0 md:border-b-slate-100 rounded-xl md:rounded-none mb-4 md:mb-0 p-4 md:p-0 relative transition-colors ${selectedIndices.has(index) ? 'bg-indigo-50/50' : 'hover:bg-slate-50/40'}`}>
                         {/* 0. Checkbox Column */}
-                        <td className="hidden md:table-cell px-5 py-3 border-b border-slate-100 text-center align-middle">
+                        <td className="hidden md:table-cell px-3 py-3 border-b border-slate-100 text-center align-middle">
                           <input 
                             type="checkbox" 
                             className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
@@ -783,7 +784,7 @@ export default function Step2UploadDPA() {
                         </td>
                         
                         {/* 1. Confidence Column */}
-                        <td className="block md:table-cell px-0 md:px-5 py-2 md:py-3 border-b border-dashed border-slate-200 md:border-b-slate-100 mb-3 md:mb-0 pb-3 md:pb-0 flex justify-between items-center md:items-start md:block align-middle">
+                        <td className="block md:table-cell px-0 md:px-3 py-2 md:py-3 border-b border-dashed border-slate-200 md:border-b-slate-100 mb-3 md:mb-0 pb-3 md:pb-0 flex justify-between items-center md:items-start md:block align-middle">
                           <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase tracking-wider">Keyakinan AI</span>
                           <div className="flex items-center gap-2">
                             <span className={`w-2.5 h-2.5 rounded-full ${isHigh ? 'bg-emerald-500 animate-pulse' : isMedium ? 'bg-amber-400' : 'bg-rose-500'}`} />
@@ -794,7 +795,7 @@ export default function Step2UploadDPA() {
                         </td>
 
                         {/* 2. Kode Rekening Input */}
-                        <td className="block md:table-cell px-0 md:px-5 py-2 font-mono border-b-0 md:border-b border-slate-100 align-middle">
+                        <td className="block md:table-cell px-0 md:px-3 py-2 font-mono border-b-0 md:border-b border-slate-100 align-middle">
                           <div className="md:hidden text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
                             <span>Kode Rekening</span>
                             <input 
@@ -819,7 +820,7 @@ export default function Step2UploadDPA() {
                         </td>
 
                         {/* 3. Uraian Rekening Input */}
-                        <td className="block md:table-cell px-0 md:px-5 py-2 border-b-0 md:border-b border-slate-100 align-middle">
+                        <td className="block md:table-cell px-0 md:px-3 py-2 border-b-0 md:border-b border-slate-100 align-middle">
                           <div className="md:hidden text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 mt-2">Uraian Rekening</div>
                           <textarea
                             value={acc.name}
@@ -831,39 +832,45 @@ export default function Step2UploadDPA() {
                         </td>
 
                         {/* 4. Pagu DPA Input */}
-                        <td className="block md:table-cell px-0 md:px-5 py-2 text-left md:text-right border-b-0 md:border-b border-slate-100 align-middle">
+                        <td className="block md:table-cell px-0 md:px-3 py-2 text-left md:text-right border-b-0 md:border-b border-slate-100 align-middle">
                           <div className="md:hidden text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 mt-2">Pagu DPA</div>
-                          <div className="flex items-center md:justify-end border border-slate-200 focus-within:border-indigo-500 rounded-lg px-3 py-1.5 hover:bg-slate-100/50 focus-within:bg-white transition-all w-fit md:ml-auto">
-                            <span className="text-xs text-slate-400 font-sans mr-1.5 select-none">Rp</span>
+                          <div className="flex items-center md:justify-end border border-slate-200 focus-within:border-indigo-500 rounded-lg px-2.5 py-1.5 hover:bg-slate-100/50 focus-within:bg-white transition-all w-fit md:ml-auto">
+                            <span className="text-xs text-slate-400 font-sans mr-1 select-none">Rp</span>
                             <input
                               type="number"
                               value={acc.pagu}
                               onChange={(e) => handleInlineEdit(index, 'pagu', parseInt(e.target.value) || 0)}
-                              className="bg-transparent text-right font-extrabold text-indigo-600 focus:ring-0 border-none outline-none transition-all text-xs w-28 p-0"
+                              className="bg-transparent text-right font-extrabold text-indigo-600 focus:ring-0 border-none outline-none transition-all text-xs w-24 p-0"
                               placeholder="Pagu..."
                             />
                           </div>
                         </td>
 
                         {/* 5. Aksi / Status */}
-                        <td className="block md:table-cell px-0 md:px-5 py-3 md:py-2 text-center md:whitespace-nowrap border-t border-dashed border-slate-200 md:border-b md:border-slate-100 md:border-t-0 mt-3 md:mt-0 pt-3 md:pt-0 align-middle">
-                          <div className="flex flex-wrap items-center justify-between md:justify-center gap-2">
+                        <td className="block md:table-cell px-0 md:px-3 py-3 md:py-2 text-center md:whitespace-nowrap border-t border-dashed border-slate-200 md:border-b md:border-slate-100 md:border-t-0 mt-3 md:mt-0 pt-3 md:pt-0 align-middle">
+                          <div className="flex items-center justify-between md:justify-center gap-1.5 flex-nowrap">
                             {isUnverified ? (
                               <button
                                 onClick={() => handleConfirmAccount(index)}
-                                className="bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-2 py-1 rounded-lg text-[10px] font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                                className="bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all inline-flex items-center gap-1 active:scale-95 shrink-0"
                                 title="Klik untuk verifikasi bahwa data ini sudah benar"
                               >
                                 <AlertTriangle className="w-3 h-3 text-amber-500" />
                                 <span>Verifikasi</span>
                               </button>
                             ) : acc.is_valid === false ? (
-                              <span className="bg-rose-50 text-rose-700 border border-rose-100 px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 justify-center cursor-help shadow-sm hover:scale-[1.02] transition-all" title={acc.validation_reason || "Terdeteksi rincian barang terpotong di dokumen asli"}>
+                              <span
+                                className="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 justify-center cursor-help shrink-0"
+                                title={acc.validation_reason || "Terdeteksi rincian barang terpotong di dokumen asli"}
+                              >
                                 <XCircle className="w-3 h-3 text-rose-600" />
                                 <span>Terpotong</span>
                               </span>
                             ) : (
-                              <span className="bg-emerald-50 text-emerald-700 border border-emerald-100 px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 justify-center cursor-help shadow-sm hover:scale-[1.02] transition-all" title={acc.validation_reason || "Rincian barang tuntas dan valid"}>
+                              <span
+                                className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 justify-center cursor-help shrink-0"
+                                title={acc.validation_reason || "Rincian barang tuntas dan valid"}
+                              >
                                 <Check className="w-3 h-3 text-emerald-600" />
                                 <span>Valid</span>
                               </span>
@@ -881,10 +888,10 @@ export default function Step2UploadDPA() {
                                   ]
                                 })
                               }}
-                              className="bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 px-2 py-1 rounded-lg text-[10px] font-semibold transition-all flex items-center gap-1"
+                              className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all inline-flex items-center gap-1 active:scale-95 shrink-0"
                               title="Edit rincian item barang untuk rekening ini"
                             >
-                              <Edit3 className="w-3 h-3 text-slate-500" />
+                              <Edit3 className="w-3 h-3 text-indigo-600" />
                               <span>Rincian</span>
                             </button>
                             <button
@@ -893,10 +900,10 @@ export default function Step2UploadDPA() {
                                   setDpaAccounts(prev => prev.filter((_, i) => i !== index))
                                 }
                               }}
-                              className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors"
+                              className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 rounded-lg border border-slate-200 hover:border-rose-200 hover:bg-rose-50 transition-colors shrink-0"
                               title="Hapus Rekening"
                             >
-                              <Trash2 className="w-4 h-4 text-slate-455" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </td>
@@ -934,14 +941,14 @@ export default function Step2UploadDPA() {
         )}
 
         {/* ── MODAL EDIT RINCIAN ITEM ───────────────────────────────── */}
-        {rincianModal && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-7xl max-h-[90vh] flex flex-col">
+        {rincianModal && createPortal(
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 sm:p-6 animate-fade-in">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
               {/* Header */}
-              <div className="flex justify-between items-start p-6 border-b border-slate-200">
+              <div className="flex justify-between items-start p-5 sm:p-6 border-b border-slate-200 shrink-0">
                 <div>
                   <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                    <Edit3 className="w-5 h-5 text-indigo-650" />
+                    <Edit3 className="w-5 h-5 text-indigo-600" />
                     <span>Edit Rincian Item DPA</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-1 font-mono">{rincianModal.kodeRekening} — {rincianModal.uraian}</p>
@@ -1275,7 +1282,8 @@ export default function Step2UploadDPA() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
 
         {/* Smart RAK Grid Section */}

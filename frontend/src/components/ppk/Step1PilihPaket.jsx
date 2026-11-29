@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { usePPK } from './PPKContext';
+import { getMethodBadgeInfo } from '../../utils/methodBadge';
 import { Loader2, RefreshCw, Radio, FileText, AlertTriangle, CheckCircle2, Building2, ClipboardList, Search, Database } from 'lucide-react';
 
 
@@ -38,6 +39,7 @@ export default function Step1PilihPaket() {
   const [isFetchingSirup, setIsFetchingSirup] = useState(false);
   const [isSearchingByRup, setIsSearchingByRup] = useState(false);
   const [sirupFromDB, setSirupFromDB] = useState(false); // apakah data dari DB lokal
+  const [sirupSyncNotif, setSirupSyncNotif] = useState(null); // notifikasi hasil tarik ulang
   const searchTimeoutRef = useRef(null);
 
   // ── Load SIRUP dari DB lokal saat mount ───────────────────────────────────
@@ -88,6 +90,7 @@ export default function Step1PilihPaket() {
   const fetchSirupPackages = async (idSatker) => {
     setIsFetchingSirup(true);
     setSirupFromDB(false);
+    setSirupSyncNotif(null);
     try {
       const t = new Date().getTime();
       const res = await fetch(`/api/sirup/satker/${idSatker}?tahun=${new Date().getFullYear()}&_t=${t}`);
@@ -103,25 +106,43 @@ export default function Step1PilihPaket() {
       const pkgs = data.packages || data.data || (Array.isArray(data) ? data : null);
       if (pkgs) {
         setSirupPackages(pkgs);
+        let savedToDb = false;
         // Auto-save ke DB
         if (pkgs.length > 0) {
-          fetch('/api/sirup/save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              satker_id: idSatker,
-              tahun_anggaran: new Date().getFullYear(),
-              packages: pkgs.map(p => ({
-                noSirup: p.noSirup, packName: p.packName, pagu: p.pagu,
-                method: p.method, sumberDana: p.sumberDana, mak: p.mak || ''
-              }))
-            })
-          }).catch(() => {});
+          try {
+            const saveRes = await fetch('/api/sirup/save', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                satker_id: idSatker,
+                tahun_anggaran: new Date().getFullYear(),
+                packages: pkgs.map(p => ({
+                  noSirup: p.noSirup, packName: p.packName, pagu: p.pagu,
+                  method: p.method, sumberDana: p.sumberDana, mak: p.mak || ''
+                }))
+              })
+            });
+            savedToDb = saveRes.ok;
+          } catch (_) {}
         }
+        const timeStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setSirupSyncNotif({
+          type: 'success',
+          count: pkgs.length,
+          time: timeStr,
+          savedToDb,
+          message: `Berhasil menarik & memperbarui ${pkgs.length} paket dari SIRUP LKPP (Satker #${idSatker}) pada pukul ${timeStr}.`
+        });
       } else {
         alert('Format respon dari proxy SIRUP tidak sesuai.');
       }
     } catch (e) {
+      const timeStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      setSirupSyncNotif({
+        type: 'error',
+        time: timeStr,
+        message: 'Gagal mengambil data SIRUP LKPP: ' + e.message
+      });
       alert('Gagal mengambil data SIRUP LKPP: ' + e.message);
     } finally {
       setIsFetchingSirup(false);
@@ -257,7 +278,8 @@ export default function Step1PilihPaket() {
 
             <button
               onClick={() => fetchSirupPackages(satkerId)}
-              className="bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition-all flex items-center gap-1.5 active:scale-95 animate-fade-in"
+              disabled={isFetchingSirup}
+              className="bg-indigo-500 hover:bg-indigo-600 disabled:opacity-60 text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition-all flex items-center gap-1.5 active:scale-95 animate-fade-in"
             >
               {isFetchingSirup ? (
                 <>
@@ -325,6 +347,39 @@ export default function Step1PilihPaket() {
             </div>
           </div>
 
+          {/* Notifikasi Hasil Tarik Ulang LKPP */}
+          {sirupSyncNotif && (
+            <div className={`rounded-xl px-4 py-3 text-xs border flex items-center justify-between gap-3 animate-fade-in ${
+              sirupSyncNotif.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}>
+              <div className="flex items-center gap-2.5">
+                {sirupSyncNotif.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                )}
+                <div>
+                  <span className="font-semibold">{sirupSyncNotif.message}</span>
+                  {sirupSyncNotif.type === 'success' && sirupSyncNotif.savedToDb && (
+                    <span className="ml-2 inline-block bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full text-[10px] font-semibold">
+                      Tersimpan ke DB
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSirupSyncNotif(null)}
+                className="text-slate-400 hover:text-slate-600 font-bold px-1.5 py-0.5 rounded"
+                title="Tutup notifikasi"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {/* SOP Panduan Impor JSON */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-2">
             <p className="font-bold text-slate-700">💡 Panduan Cepat Menarik Paket via Impor JSON (Jika Tarik Otomatis Gagal):</p>
@@ -358,7 +413,9 @@ export default function Step1PilihPaket() {
                 ).length} paket
                 {sirupFromDB && <span className="text-slate-300 font-normal">(DARI CACHE SERVER)</span>}
               </span>
-              <span className="px-2 py-0.5 text-[9px] rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">● Live</span>
+              <span className="px-2 py-0.5 text-[9px] rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
+                {sirupSyncNotif?.type === 'success' ? `● Terupdate ${sirupSyncNotif.time}` : '● Live'}
+              </span>
             </div>
 
             {isFetchingSirup ? (
@@ -421,15 +478,20 @@ export default function Step1PilihPaket() {
                     );
                   }
 
-                  return filtered.map((p) => (
+                  return filtered.map((p) => {
+                    const methodBadge = getMethodBadgeInfo(p.method);
+                    return (
                     <div key={p.noSirup} className="px-5 py-4 hover:bg-slate-50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 transition-colors">
                       <div className="space-y-1 flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-[10px] bg-slate-100 text-slate-500 font-semibold px-2 py-0.5 rounded">
                             #{p.noSirup}
                           </span>
-                          <span className="text-[10px] text-slate-400 font-medium">
-                            {p.method}
+                          <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full ${methodBadge.badgeClass}`}>
+                            {methodBadge.isAlertMethod && (
+                              <span className={`w-1.5 h-1.5 rounded-full ${methodBadge.dotClass}`} />
+                            )}
+                            {methodBadge.label}
                           </span>
                         </div>
                         <p className="text-xs font-semibold text-slate-800 leading-snug">{p?.packName}</p>
@@ -467,7 +529,8 @@ export default function Step1PilihPaket() {
                         </button>
                       </div>
                     </div>
-                  ));
+                  );
+                  });
                 })()}
               </div>
             )}

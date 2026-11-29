@@ -1140,10 +1140,10 @@ export default function BahpDocument({
 
                 {/* Selected Product Screenshot */}
                 {selectedScreenshot ? (
-                  <div className="border border-black rounded overflow-hidden mb-4 bg-gray-50">
-                    <div className="bg-gray-50 border-b border-black px-3 py-1 flex items-center justify-between text-[0.8em] font-mono text-black">
-                      <span>{selectedUrl}</span>
-                      <span className="">Tangkapan Layar Terpilih</span>
+                  <div className="border border-black rounded mb-4 bg-gray-50 break-inside-avoid">
+                    <div className="bg-gray-50 border-b border-black px-3 py-1 flex items-center justify-between gap-3 text-[0.8em] font-mono text-black">
+                      <span className="break-all">{selectedUrl}</span>
+                      <span className="shrink-0 whitespace-nowrap font-sans font-semibold">Tangkapan Layar Terpilih</span>
                     </div>
                     <div className="p-2 flex justify-center bg-white">
                       <img 
@@ -1162,7 +1162,7 @@ export default function BahpDocument({
                 {/* Comparators */}
                 {autoComps.length > 0 && (
                   <div className="mt-3 pl-3 border-l-2 border-black">
-                    <div className="font-bold text-[0.85em] text-black mb-2">Produk Pembanding:</div>
+                    <div className="font-bold text-[0.85em] text-black mb-2 break-after-avoid">Produk Pembanding:</div>
                     <div className="space-y-4">
                       {autoComps.map((comp, ci) => {
                         const compUrl = comp.link || comp.url || "https://e-katalog.lkpp.go.id";
@@ -1172,24 +1172,24 @@ export default function BahpDocument({
                         }
 
                         return (
-                          <div key={ci} className=" p-2 rounded border border-black">
+                          <div key={ci} className="p-2 rounded border border-black break-inside-avoid">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-2">
                               <div>
                                 <table className="w-full text-[0.85em]">
                                   <tbody>
                                     <tr>
-                                      <td className="w-24 font-semibold py-0.5">Pembanding {ci + 1}</td>
-                                      <td className="w-2 py-0.5">:</td>
+                                      <td className="w-32 whitespace-nowrap font-semibold py-0.5 align-top">Pembanding {ci + 1}</td>
+                                      <td className="w-2 py-0.5 align-top">:</td>
                                       <td className="py-0.5">{comp.name || item.name}</td>
                                     </tr>
                                     <tr>
-                                      <td className="font-semibold py-0.5">Penyedia / Vendor</td>
-                                      <td className="py-0.5">:</td>
+                                      <td className="whitespace-nowrap font-semibold py-0.5 align-top">Penyedia / Vendor</td>
+                                      <td className="py-0.5 align-top">:</td>
                                       <td className="py-0.5">{comp.vendor || '-'}</td>
                                     </tr>
                                     <tr>
-                                      <td className="font-semibold py-0.5">Harga Tayang</td>
-                                      <td className="py-0.5">:</td>
+                                      <td className="whitespace-nowrap font-semibold py-0.5 align-top">Harga Tayang</td>
+                                      <td className="py-0.5 align-top">:</td>
                                       <td className="py-0.5">Rp {(parseFloat(comp.price) || 0).toLocaleString('id-ID')}</td>
                                     </tr>
                                   </tbody>
@@ -1209,10 +1209,10 @@ export default function BahpDocument({
                             </div>
 
                             {compScreenshot && (
-                              <div className="border border-black rounded overflow-hidden bg-white mt-2">
-                                <div className="bg-gray-50 border-b border-black px-3 py-1 flex items-center justify-between text-[0.75em] font-mono text-black">
-                                  <span>{compUrl}</span>
-                                  <span className="">Tangkapan Layar Pembanding {ci + 1}</span>
+                              <div className="border border-black rounded bg-white mt-2 break-inside-avoid">
+                                <div className="bg-gray-50 border-b border-black px-3 py-1 flex items-center justify-between gap-3 text-[0.75em] font-mono text-black">
+                                  <span className="break-all">{compUrl}</span>
+                                  <span className="shrink-0 whitespace-nowrap font-sans font-semibold">Tangkapan Layar Pembanding {ci + 1}</span>
                                 </div>
                                 <div className="p-2 flex justify-center">
                                   <img 

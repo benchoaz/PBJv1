@@ -4,8 +4,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
+
+	"gorm.io/gorm"
 )
+
+type GenerateSpecHandler struct {
+	db *gorm.DB
+}
+
+func NewGenerateSpecHandler(db *gorm.DB) *GenerateSpecHandler {
+	return &GenerateSpecHandler{db: db}
+}
+
+// GenerateSpec handles POST /api/ai/generate-spec (package-level fallback)
+func GenerateSpec(w http.ResponseWriter, r *http.Request) {
+	(&GenerateSpecHandler{db: nil}).Handle(w, r)
+}
 
 type AIGenerateSpecRequest struct {
 	ProductName string `json:"product_name"`
@@ -19,9 +33,8 @@ type AIGenerateSpecResponse struct {
 	Error          string `json:"error,omitempty"`
 }
 
-// GenerateSpec handles POST /api/ai/generate-spec
-// Uses Gemini/Groq API to generate a realistic technical specification summary for a product name.
-func GenerateSpec(w http.ResponseWriter, r *http.Request) {
+// Handle processes POST /api/ai/generate-spec using DB-backed AI key fallback
+func (h *GenerateSpecHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	setCORSHeaders(w)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
@@ -39,21 +52,6 @@ func GenerateSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	provider := req.AIProvider
-	apiKey := req.AIKey
-	if apiKey == "" {
-		apiKey = os.Getenv("GEMINI_API_KEY")
-		provider = "gemini"
-	}
-	if apiKey == "" {
-		apiKey = os.Getenv("GROQ_API_KEY")
-		provider = "groq"
-	}
-	if apiKey == "" {
-		writeError(w, http.StatusBadRequest, "AI API key tidak tersedia. Harap atur API key di menu Pengaturan Admin.")
-		return
-	}
-
 	prompt := fmt.Sprintf(`Anda adalah asisten ahli pengadaan barang/jasa pemerintah Indonesia.
 Tugas Anda adalah membuat deskripsi parameter teknis/spesifikasi mutu singkat, padat, dan realistis untuk produk berikut dalam Bahasa Indonesia (maksimal 2 kalimat atau 30 kata).
 
@@ -65,18 +63,7 @@ Hasilkan JSON dengan format TEPAT berikut (tanpa penjelasan lain):
 }
 Output HANYA JSON murni tanpa blok markdown.`, req.ProductName)
 
-	var aiResponse string
-	var err error
-
-	switch provider {
-	case "gemini":
-		aiResponse, err = callGeminiAPI(apiKey, prompt)
-	case "groq":
-		aiResponse, err = callGroqAPI(apiKey, prompt)
-	default:
-		aiResponse, err = callGeminiAPI(apiKey, prompt)
-	}
-
+	aiResponse, err := callAIWithFallback(h.db, req.AIProvider, req.AIKey, prompt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Gagal memanggil AI: "+err.Error())
 		return

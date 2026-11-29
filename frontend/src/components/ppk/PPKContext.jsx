@@ -766,10 +766,11 @@ export function PPKProvider({ children }) {
       // Gunakan Nama Acara sebagai identitas utama DPP, fallback ke nama SIRUP
       const namaUtamaDpp = namaAcara?.trim() || namaPaket || 'Paket Pengadaan';
 
-      const submissionPayload = {
+      const activeProjectId = currentProjectIdRef.current;
+
+      const basePayload = {
         name: namaUtamaDpp,
         budget: totalPagu,
-        idSatker: satkerId,
         status: status || 'Draft',
         description: JSON.stringify({
           selectedPack,
@@ -799,7 +800,9 @@ export function PPKProvider({ children }) {
         })
       };
 
-      const activeProjectId = currentProjectIdRef.current;
+      const submissionPayload = activeProjectId
+        ? basePayload
+        : { ...basePayload, idSatker: satkerId };
       
       let res = await fetch(activeProjectId ? `/api/projects/${activeProjectId}` : '/api/projects', {
         method: activeProjectId ? 'PUT' : 'POST',
@@ -815,7 +818,7 @@ export function PPKProvider({ children }) {
         res = await fetch('/api/projects', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(submissionPayload)
+          body: JSON.stringify({ ...basePayload, idSatker: satkerId })
         });
       }
 

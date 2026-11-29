@@ -3,11 +3,15 @@ import { createPortal } from 'react-dom';
 import { usePPK } from './PPKContext';
 import { 
   Settings, Printer, Download, ClipboardList, Wand2, ShieldCheck, AlertTriangle, Loader2,
-  Car, Building2, Wrench, Plus, Trash2, RotateCcw, PlusCircle, CheckCircle2, FileSpreadsheet, Info, Clock
+  Car, Building2, Wrench, Plus, Trash2, RotateCcw, PlusCircle, CheckCircle2, FileSpreadsheet, Info, Clock, Archive
 } from 'lucide-react';
+import JSZip from 'jszip';
 import { DEFAULT_TEMPLATES } from '../TemplateSuratManager';
 import BahpDocument from '../pp/BahpDocument';
 import KopSurat from '../common/KopSurat';
+import ZipExportModal from './ZipExportModal';
+import { buildDocumentFilename, printWithDocumentTitle } from '../../utils/docFilename';
+import { buildWordBlobFromElement, buildPdfBlobFromElement, buildZipArchiveName } from '../../utils/wordExport';
 import { SpkMaintenanceDocument, SkpMaintenanceDocument } from './MaintenanceContracts';
 import {
   MAINTENANCE_TYPES,
@@ -273,7 +277,7 @@ export default function Step4TemplateSurat() {
 
 
   const enhanceDPPTextWithAI = async (field, currentText) => {
-    if (!currentText || !currentText.trim()) return;
+    const isSuggestMode = !currentText || !currentText.trim();
     setIsEnhancingDPP(prev => ({ ...prev, [field]: true }));
     try {
       const contextLabel = isMaintenanceDoc
@@ -287,6 +291,9 @@ export default function Step4TemplateSurat() {
             : field === 'justifikasiMerek'
             ? 'Justifikasi Pemilihan Merek DPP'
             : 'Ketentuan Penyelesaian Pekerjaan & BAST DPP');
+
+      const activeTplObj = DEFAULT_TEMPLATES.find(t => t.id === activeTplId);
+      const packetCat = getPacketCategory(selectedPack?.packName || '');
 
       // Ambil SEMUA API key yang tersedia dari DB (satker-specific + global)
       const checkOrder = ['deepseek', 'cohere', 'gemini', 'groq', 'openai', 'anthropic', 'mistral'];
@@ -335,11 +342,16 @@ export default function Step4TemplateSurat() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              raw_text: currentText,
+              raw_text: currentText || '',
               context: contextLabel,
               ai_provider: provider,
               ai_key: key,
-              maintenance_type: isMaintenanceDoc ? currentJenis : ''
+              maintenance_type: isMaintenanceDoc ? currentJenis : '',
+              template_id: activeTplId || '',
+              template_name: activeTplObj?.name || '',
+              template_category: packetCat || '',
+              package_name: selectedPack?.packName || '',
+              mode: isSuggestMode ? 'suggest' : 'refine'
             })
           });
           const data = await response.json();
@@ -358,7 +370,7 @@ export default function Step4TemplateSurat() {
       alert(`Gagal memproses teks: ${lastError}`);
     } catch (err) {
       console.error('Enhance error:', err);
-      alert('Terjadi kesalahan saat memproses AI.');
+      alert(`Terjadi kesalahan saat memproses AI: ${err?.message || err}`);
     } finally {
       setIsEnhancingDPP(prev => ({ ...prev, [field]: false }));
     }
@@ -565,287 +577,78 @@ export default function Step4TemplateSurat() {
     return output.join('\n');
   };
 
+  const [showZipModal, setShowZipModal] = useState(false);
+  const [isExportingZip, setIsExportingZip] = useState(false);
+  const [zipProgress, setZipProgress] = useState('');
+
   const handleExportWord = async () => {
     const printSheet = document.getElementById('print-sheet');
     if (!printSheet) return;
-
-    // Clone the print-sheet DOM node
-    const clone = printSheet.cloneNode(true);
-
-    // 1. Convert all local images (relative paths / screenshots / local blob URLs) to Base64 asynchronously
-    const imgs = Array.from(clone.querySelectorAll('img'));
-    for (const img of imgs) {
-      const src = img.getAttribute('src');
-      if (src) {
-        let absoluteSrc = src;
-        // Make relative paths absolute to fetch them
-        if (src.startsWith('/')) {
-          absoluteSrc = window.location.origin + src;
-        }
-
-        try {
-          if (src.startsWith('data:image/') && !src.includes('svg+xml')) {
-            // Already a valid base64 non-svg image, skip fetch
-          } else {
-            const res = await fetch(absoluteSrc);
-            const blob = await res.blob();
-            
-            if (blob.type === 'image/svg+xml' || absoluteSrc.toLowerCase().includes('.svg')) {
-               // Word cannot render SVG. Convert SVG to PNG using Canvas.
-               const base64Png = await new Promise((resolve, reject) => {
-                   const svgUrl = URL.createObjectURL(blob);
-                   const imgObj = new Image();
-                   imgObj.onload = () => {
-                       const canvas = document.createElement('canvas');
-                       canvas.width = imgObj.width || 150;
-                       canvas.height = imgObj.height || 150;
-                       const ctx = canvas.getContext('2d');
-                       ctx.drawImage(imgObj, 0, 0);
-                       resolve(canvas.toDataURL('image/png'));
-                       URL.revokeObjectURL(svgUrl);
-                   };
-                   imgObj.onerror = reject;
-                   imgObj.src = svgUrl;
-               });
-               img.setAttribute('src', base64Png);
-            } else {
-               // Compress image to JPEG to reduce data/file size of exported Word document
-               const compressedBase64 = await new Promise((resolve, reject) => {
-                   const imgUrl = URL.createObjectURL(blob);
-                   const imgObj = new Image();
-                   imgObj.onload = () => {
-                       const canvas = document.createElement('canvas');
-                       // Reduce resolution: max width 600px is perfect for Word layout (keeps file size tiny)
-                       const maxWidth = 600;
-                       let targetWidth = imgObj.width || 600;
-                       let targetHeight = imgObj.height || 400;
-                       
-                       if (targetWidth > maxWidth) {
-                           const ratio = maxWidth / targetWidth;
-                           targetWidth = maxWidth;
-                           targetHeight = Math.round(targetHeight * ratio);
-                       }
-                       
-                       canvas.width = targetWidth;
-                       canvas.height = targetHeight;
-                       const ctx = canvas.getContext('2d');
-                       ctx.drawImage(imgObj, 0, 0, targetWidth, targetHeight);
-                       
-                       // Export to JPEG with 0.6 quality for excellent size reduction
-                       resolve(canvas.toDataURL('image/jpeg', 0.6));
-                       URL.revokeObjectURL(imgUrl);
-                   };
-                   imgObj.onerror = (err) => {
-                       URL.revokeObjectURL(imgUrl);
-                       reject(err);
-                   };
-                   imgObj.src = imgUrl;
-               });
-               img.setAttribute('src', compressedBase64);
-            }
-          }
-        } catch (err) {
-          console.warn('Failed to convert image to base64 for Word export:', src, err);
-        }
-      }
-
-      // Force inline styling for compatibility in Word (Exclude Logo)
-      if (!img.classList.contains('logo-instansi')) {
-        img.style.width = '100%';
-        img.style.maxWidth = '280px';
-        img.style.height = 'auto';
-        img.style.display = 'block';
-        img.style.margin = '4px auto';
-        img.style.border = '1px solid #cbd5e1'; // slate-300
-        
-        // CRITICAL FOR WORD EXPORT: Explicit width attribute prevents Word from blowing up the image
-        img.setAttribute('width', '450');
-      } else {
-        // Keep logo compact
-        img.style.width = '70px';
-        img.style.height = 'auto';
-        img.setAttribute('width', '70');
-        img.setAttribute('height', '76');
-      }
-    }
-
-    // 2. Format tables for Word Compatibility (force physical borders and spacing)
-    const tables = Array.from(clone.querySelectorAll('table'));
-    tables.forEach(table => {
-      // Exclude layout tables like Kop Surat from receiving borders
-      if (table.classList.contains('no-border')) {
-        table.setAttribute('border', '0');
-        table.style.border = 'none';
-        const cells = Array.from(table.querySelectorAll('td, th'));
-        cells.forEach(cell => { cell.style.border = 'none'; });
-        return;
-      }
-
-      table.setAttribute('border', '1');
-      table.setAttribute('cellspacing', '0');
-      table.setAttribute('cellpadding', '6');
-      table.style.borderCollapse = 'collapse';
-      table.style.width = '100%';
-      table.style.marginBottom = '12px';
-      table.style.fontSize = '10pt';
-
-      const cells = Array.from(table.querySelectorAll('td, th'));
-      cells.forEach(cell => {
-        cell.style.border = '1px solid #000000';
-        cell.style.padding = '6px';
-      });
-    });
-
-    // 3. Convert grid of screenshots (.grid) into a 2-column Word table
-    const gridDiv = clone.querySelector('.grid');
-    if (gridDiv) {
-      const products = Array.from(gridDiv.children);
-      const table = document.createElement('table');
-      table.style.width = '100%';
-      table.style.borderCollapse = 'collapse';
-      table.setAttribute('border', '0');
-      table.setAttribute('cellspacing', '0');
-      table.setAttribute('cellpadding', '8');
-
-      let row;
-      products.forEach((p, idx) => {
-        if (idx % 2 === 0) {
-          row = document.createElement('tr');
-          table.appendChild(row);
-        }
-        const td = document.createElement('td');
-        td.style.width = '50%';
-        td.style.padding = '8px';
-        td.style.verticalAlign = 'top';
-        td.style.border = '1px solid #94a3b8'; // border-slate-400
-        td.style.backgroundColor = '#f8fafc'; // bg-slate-50
-        td.style.textAlign = 'center';
-
-        td.innerHTML = p.innerHTML;
-
-        // Clean up classes inside td that might confuse Word
-        const img = td.querySelector('img');
-        if (img) {
-          img.setAttribute('width', '250');
-          img.style.width = '250px';
-          img.style.height = 'auto';
-          img.style.margin = '4px auto';
-        }
-
-        row.appendChild(td);
-      });
-
-      if (products.length % 2 !== 0 && row) {
-        const td = document.createElement('td');
-        td.style.width = '50%';
-        td.style.border = '1px solid #94a3b8';
-        td.style.backgroundColor = '#f8fafc';
-        row.appendChild(td);
-      }
-
-      gridDiv.replaceWith(table);
-    }
-
-    // 4. Convert flex signature sections into Word table
-    const flexSignatures = Array.from(clone.querySelectorAll('.signature-section.flex'));
-    flexSignatures.forEach(sig => {
-      const flexChildren = Array.from(sig.children);
-      const table = document.createElement('table');
-      table.style.width = '100%';
-      table.style.marginTop = '24px';
-      table.setAttribute('border', '0');
-      table.setAttribute('cellspacing', '0');
-      table.setAttribute('cellpadding', '0');
-      table.className = 'no-border';
-      
-      const tr = document.createElement('tr');
-      flexChildren.forEach(child => {
-        const td = document.createElement('td');
-        if (child.classList.contains('text-center') || child.classList.contains('w-max')) {
-           td.style.width = '40%';
-           td.style.textAlign = 'center';
-           td.style.verticalAlign = 'bottom';
-        } else {
-           td.style.width = '60%';
-           td.style.verticalAlign = 'bottom';
-        }
-        td.innerHTML = child.innerHTML;
-        tr.appendChild(td);
-      });
-      table.appendChild(tr);
-      sig.replaceWith(table);
-    });
-
-    const htmlContent = clone.innerHTML;
-    const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-      <head>
-        <meta charset='utf-8'>
-        <title>Dokumen</title>
-        <style>
-          body { font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.5; color: black; }
-          @page WordSection1 {
-            size: ${docSettings.paperSize === 'F4' ? '8.5in 13in' : '8.27in 11.69in'};
-            margin: ${docSettings.marginTop}mm ${docSettings.marginRight}mm ${docSettings.marginBottom}mm ${docSettings.marginLeft}mm;
-            mso-page-orientation: portrait;
-            mso-header-margin: 35.4pt;
-            mso-footer-margin: 35.4pt;
-          }
-          div.WordSection1 { page: WordSection1; }
-          a { color: #1d4ed8; text-decoration: underline; }
-          
-          /* Tailwind to MS Word CSS Mapping */
-          table { width: 100%; border-collapse: collapse; margin-bottom: 1em; }
-          table.border-collapse td, table.border-collapse th { border: 1px solid black; padding: 4px; vertical-align: top; }
-          .font-bold, font-semibold { font-weight: bold; }
-          .text-center { text-align: center; }
-          .text-right { text-align: right; }
-          .text-justify { text-align: justify; }
-          .uppercase { text-transform: uppercase; }
-          .italic { font-style: italic; }
-          .underline { text-decoration: underline; }
-          .mb-2 { margin-bottom: 0.5rem; }
-          .mb-4 { margin-bottom: 1rem; }
-          .mb-6 { margin-bottom: 1.5rem; }
-          .mt-2 { margin-top: 0.5rem; }
-          .mt-4 { margin-top: 1rem; }
-          .mt-8 { margin-top: 2rem; }
-          .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
-          .p-1 { padding: 4px; }
-          .pl-4 { padding-left: 1rem; }
-          .pl-8 { padding-left: 2rem; }
-          .w-full { width: 100%; }
-          .w-8 { width: 2rem; }
-          .w-20 { width: 5rem; }
-          .w-48 { width: 12rem; }
-          .space-y-1 > * + * { margin-top: 0.25rem; }
-          .space-y-2 > * + * { margin-top: 0.5rem; }
-          .space-y-3 > * + * { margin-top: 0.75rem; }
-          .space-y-4 > * + * { margin-top: 1rem; }
-          .bg-slate-100 { background-color: #f1f5f9; }
-          .grid-cols-2 > div { width: 48%; display: inline-block; vertical-align: top; margin: 1%; box-sizing: border-box; }
-          img { max-width: 100%; height: auto; }
-          ul.list-disc { margin-left: 1.5rem; }
-          .break-before-page { page-break-before: always; }
-          
-          /* Remove print hidden elements */
-          .print\\:hidden { display: none !important; }
-        </style>
-      </head>
-      <body>
-        <div class="WordSection1">
-          ${htmlContent}
-        </div>
-      </body>
-    </html>`;
-    const blob = new Blob(['\ufeff', header], { type: 'application/msword' });
+    const blob = await buildWordBlobFromElement(printSheet, docSettings);
+    if (!blob) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Dokumen_${activeDocPreview}.doc`;
+    link.download = `${buildDocumentFilename(activeDocPreview, packageMetadata, docSettings)}.doc`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportZip = async (selectedDocIds) => {
+    if (!selectedDocIds || selectedDocIds.length === 0) return;
+    const prevDoc = activeDocPreview;
+    setIsExportingZip(true);
+    try {
+      const zip = new JSZip();
+      for (let i = 0; i < selectedDocIds.length; i++) {
+        const docId = selectedDocIds[i];
+        setZipProgress(`Membuat PDF (${i + 1}/${selectedDocIds.length}): ${docId.toUpperCase()}...`);
+        setActiveDocPreview(docId);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const printSheet = document.getElementById('print-sheet');
+        if (printSheet) {
+          // Pastikan seluruh gambar (termasuk screenshot lampiran) selesai dimuat sebelum di-render ke PDF
+          const sheetImgs = Array.from(printSheet.querySelectorAll('img'));
+          if (sheetImgs.length > 0) {
+            await Promise.race([
+              Promise.all(
+                sheetImgs.map((img) =>
+                  img.complete
+                    ? Promise.resolve()
+                    : new Promise((res) => {
+                        img.addEventListener('load', res, { once: true });
+                        img.addEventListener('error', res, { once: true });
+                      })
+                )
+              ),
+              new Promise((res) => setTimeout(res, 4000)),
+            ]);
+          }
+          const blob = await buildPdfBlobFromElement(printSheet, docSettings);
+          if (blob) {
+            const filename = `${buildDocumentFilename(docId, packageMetadata, docSettings)}.pdf`;
+            zip.file(filename, blob);
+          }
+        }
+      }
+      setZipProgress('Mengompres file ZIP...');
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(zipBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = buildZipArchiveName(selectedPack);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setShowZipModal(false);
+    } finally {
+      setActiveDocPreview(prevDoc);
+      setIsExportingZip(false);
+      setZipProgress('');
+    }
   };
 
   return (
@@ -893,6 +696,59 @@ export default function Step4TemplateSurat() {
                       <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Sumber Dana</label>
                       <input type="text" value={packageMetadata.sumber_dana || ''} onChange={(e) => setPackageMetadata({...packageMetadata, sumber_dana: e.target.value})} placeholder="Sumber Dana" className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none transition-colors" />
                     </div>
+                    <div className="md:col-span-2 bg-gradient-to-r from-indigo-50 to-sky-50 border border-indigo-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex-1">
+                        <label className="block text-[10px] font-black text-indigo-900 uppercase tracking-wider mb-0.5">
+                          ⚡ Input Nomor Urut Surat (Otomatis Isi Semua Nomor Dokumen)
+                        </label>
+                        <p className="text-[10px] text-slate-600">
+                          Cukup ketik nomor urutnya saja (misal <span className="font-mono font-bold text-indigo-700">038</span>), maka Nomor DPP, Nota Dinas, BAHP, SPK, dan SKP otomatis terisi sesuai format satker.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          type="text"
+                          value={(() => {
+                            const m = (packageMetadata.nomor_dpp || '').match(/^[^/]+\/([^/]+)\//);
+                            return m ? m[1] : '';
+                          })()}
+                          onChange={(e) => {
+                            const seq = e.target.value.trim();
+                            const existing = packageMetadata.nomor_dpp || '';
+                            const parts = existing.split('/');
+                            const fmtParts = (docSettings?.formatNomorSurat || '').split('/');
+                            const deptUpper = (currentUser?.department || '').toLowerCase().includes('besuk')
+                              ? 'KEC.BESUK'
+                              : ((currentUser?.department || 'PBJ').toUpperCase().replace(/^KECAMATAN\s+/i, 'KEC.').replace(/[^A-Z0-9.]+/g, ''));
+                            const prefix = (parts.length >= 5 && parts[0]) ? parts[0] : ((fmtParts[0] && fmtParts[0] !== '{nomor}') ? fmtParts[0] : '000.3.1');
+                            const satkerCode = (parts.length >= 5 && parts[3]) ? parts[3] : (fmtParts.length >= 3 && !fmtParts[2].includes('{') ? fmtParts[2] : deptUpper);
+                            const tahun = (parts.length >= 5 && parts[4]) ? parts[4] : String(packageMetadata.tahun_anggaran || new Date().getFullYear());
+
+                            if (!seq) {
+                              setPackageMetadata(prev => ({
+                                ...prev,
+                                nomor_dpp: '',
+                                nomor_nd: '',
+                                nomor_bahp: '',
+                                nomor_spk: '',
+                                nomor_skp: '',
+                              }));
+                              return;
+                            }
+                            setPackageMetadata(prev => ({
+                              ...prev,
+                              nomor_dpp: `${prefix}/${seq}/DPP/${satkerCode}/${tahun}`,
+                              nomor_nd: `${prefix}/${seq}/ND/${satkerCode}/${tahun}`,
+                              nomor_bahp: `${prefix}/${seq}/BAHP/${satkerCode}/${tahun}`,
+                              nomor_spk: `${prefix}/${seq}/SPK/${satkerCode}/${tahun}`,
+                              nomor_skp: `${prefix}/${seq}/SKP-K/${satkerCode}/${tahun}`,
+                            }));
+                          }}
+                          placeholder="Ketik nomor, mis: 038"
+                          className="w-44 text-sm px-3 py-2 border-2 border-indigo-400 rounded-lg focus:border-indigo-600 bg-white font-mono font-black text-indigo-950 outline-none shadow-sm"
+                        />
+                      </div>
+                    </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Nomor DPP (Manual)</label>
                       <input 
@@ -902,11 +758,11 @@ export default function Step4TemplateSurat() {
                           const val = e.target.value;
                           setPackageMetadata(prev => {
                             const next = { ...prev, nomor_dpp: val };
-                            if (val.includes('DPP')) {
-                              const prevNdExpected = (prev.nomor_dpp || '').replace(/DPP/gi, 'ND');
-                              if (!prev.nomor_nd || prev.nomor_nd === prevNdExpected) {
-                                next.nomor_nd = val.replace(/DPP/gi, 'ND');
-                              }
+                            if (/DPP/i.test(val)) {
+                              next.nomor_nd = val.replace(/DPP/gi, 'ND');
+                              next.nomor_bahp = val.replace(/DPP/gi, 'BAHP');
+                              next.nomor_spk = val.replace(/DPP/gi, 'SPK');
+                              next.nomor_skp = val.replace(/DPP/gi, 'SKP-K');
                             }
                             return next;
                           });
@@ -1630,7 +1486,7 @@ export default function Step4TemplateSurat() {
                                 disabled={isEnhancingDPP['spesifikasiLayanan'] || status === 'Final'}
                                 className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                               >
-                                {isEnhancingDPP['spesifikasiLayanan'] ? '✨ Merapikan...' : '✨ Rapikan Bahasa (AI)'}
+                                {isEnhancingDPP['spesifikasiLayanan'] ? '✨ Memproses AI...' : (dppSpecs.spesifikasiLayanan?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
                               </button>
                             </div>
                             <textarea
@@ -1653,7 +1509,7 @@ export default function Step4TemplateSurat() {
                                 disabled={isEnhancingDPP['justifikasiMerek'] || status === 'Final'}
                                 className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                               >
-                                {isEnhancingDPP['justifikasiMerek'] ? '✨ Merapikan...' : '✨ Rapikan Bahasa (AI)'}
+                                {isEnhancingDPP['justifikasiMerek'] ? '✨ Memproses AI...' : (dppSpecs.justifikasiMerek?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
                               </button>
                             </div>
                             <textarea
@@ -1677,7 +1533,7 @@ export default function Step4TemplateSurat() {
                               disabled={isEnhancingDPP['ketentuanBAST'] || status === 'Final'}
                               className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                             >
-                              {isEnhancingDPP['ketentuanBAST'] ? '✨ Merapikan...' : '✨ Rapikan Bahasa (AI)'}
+                              {isEnhancingDPP['ketentuanBAST'] ? '✨ Memproses AI...' : (dppSpecs.ketentuanBAST?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
                             </button>
                           </div>
                           <textarea
@@ -1783,7 +1639,7 @@ export default function Step4TemplateSurat() {
                           <div className="flex justify-between items-center mb-1">
                             <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Spesifikasi Layanan Tambahan</label>
                             <button onClick={() => enhanceDPPTextWithAI('spesifikasiLayanan', dppSpecs.spesifikasiLayanan)} disabled={isEnhancingDPP['spesifikasiLayanan'] || status === 'Final'} className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer">
-                              {isEnhancingDPP['spesifikasiLayanan'] ? '✨ Merapikan...' : '✨ Rapikan Bahasa (AI)'}
+                              {isEnhancingDPP['spesifikasiLayanan'] ? '✨ Memproses AI...' : (dppSpecs.spesifikasiLayanan?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
                             </button>
                           </div>
                           <textarea disabled={status === 'Final'} value={dppSpecs.spesifikasiLayanan || ''} onChange={(e) => setDppSpecs({...dppSpecs, spesifikasiLayanan: e.target.value})} placeholder="Contoh: Barang harus diantar beserta teknisi..." className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none min-h-[60px] resize-y disabled:bg-slate-50 disabled:text-slate-500"></textarea>
@@ -1793,7 +1649,7 @@ export default function Step4TemplateSurat() {
                           <div className="flex justify-between items-center mb-1">
                             <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Justifikasi Pemilihan Merek</label>
                             <button onClick={() => enhanceDPPTextWithAI('justifikasiMerek', dppSpecs.justifikasiMerek)} disabled={isEnhancingDPP['justifikasiMerek'] || status === 'Final'} className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer">
-                              {isEnhancingDPP['justifikasiMerek'] ? '✨ Merapikan...' : '✨ Rapikan Bahasa (AI)'}
+                              {isEnhancingDPP['justifikasiMerek'] ? '✨ Memproses AI...' : (dppSpecs.justifikasiMerek?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
                             </button>
                           </div>
                           <textarea disabled={status === 'Final'} value={dppSpecs.justifikasiMerek || ''} onChange={(e) => setDppSpecs({...dppSpecs, justifikasiMerek: e.target.value})} placeholder="Contoh: Merek ini sudah teruji kompatibilitasnya..." className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none min-h-[60px] resize-y disabled:bg-slate-50 disabled:text-slate-500"></textarea>
@@ -1804,7 +1660,7 @@ export default function Step4TemplateSurat() {
                         <div className="flex justify-between items-center mb-1">
                           <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Ketentuan Penyelesaian Pekerjaan & BAST (Syarat Pelunasan)</label>
                           <button onClick={() => enhanceDPPTextWithAI('ketentuanBAST', dppSpecs.ketentuanBAST)} disabled={isEnhancingDPP['ketentuanBAST'] || status === 'Final'} className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer">
-                            {isEnhancingDPP['ketentuanBAST'] ? '✨ Merapikan...' : '✨ Rapikan Bahasa (AI)'}
+                            {isEnhancingDPP['ketentuanBAST'] ? '✨ Memproses AI...' : (dppSpecs.ketentuanBAST?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
                           </button>
                         </div>
                         <textarea disabled={status === 'Final'} value={dppSpecs.ketentuanBAST || ''} onChange={(e) => setDppSpecs({...dppSpecs, ketentuanBAST: e.target.value})} placeholder="Penyelesaian paket pengadaan dan pencairan pembayaran 100% dilaksanakan setelah seluruh hasil pekerjaan diterima dengan baik serta ditandatangani Berita Acara Serah Terima (BAST) oleh PPK." className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none min-h-[60px] resize-y disabled:bg-slate-50 disabled:text-slate-500"></textarea>
@@ -2040,7 +1896,7 @@ export default function Step4TemplateSurat() {
                 <span>Pengaturan Kop &amp; Logo</span>
               </button>
               <button
-                onClick={() => window.print()}
+                onClick={() => printWithDocumentTitle(buildDocumentFilename(activeDocPreview, packageMetadata, docSettings))}
                 className="bg-emerald-600 hover:bg-emerald-750 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors shadow-md shadow-emerald-600/10"
               >
                 <Printer className="w-4 h-4 text-white" />
@@ -2053,6 +1909,25 @@ export default function Step4TemplateSurat() {
                 <Download className="w-4 h-4 text-white" />
                 <span>Export Word (.doc)</span>
               </button>
+              <button
+                onClick={() => setShowZipModal(true)}
+                title="Pilih & unduh beberapa dokumen sekaligus dalam 1 file ZIP"
+                className="bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors shadow-sm"
+              >
+                <Archive className="w-4 h-4 text-white" />
+                <span>Download ZIP</span>
+              </button>
+              <ZipExportModal
+                isOpen={showZipModal}
+                onClose={() => setShowZipModal(false)}
+                onConfirm={handleExportZip}
+                isMaintenanceDoc={isMaintenanceDoc}
+                packageMetadata={packageMetadata}
+                hasNeg={true}
+                hasBahp={true}
+                isExporting={isExportingZip}
+                progressText={zipProgress}
+              />
               <button
                 onClick={() => setActiveDocPreview(null)}
                 className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-4 py-2 rounded-xl transition-all border border-slate-200 flex items-center gap-1"

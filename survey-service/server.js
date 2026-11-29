@@ -187,7 +187,7 @@ async function closePage(context) {
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '50mb' }));
 
 const screenshotDir = path.join(__dirname, 'screenshots');
 if (!fs.existsSync(screenshotDir)) {
@@ -2203,6 +2203,74 @@ app.get('/api/survey/sirup/package/:paketId', async (req, res) => {
     res.json(responseData);
   } catch (err) {
     console.error('[SIRUP-Detail] Error fetching data:', err.message);
+    res.status(500).json({ error: err.message });
+  } finally {
+    if (context) await closePage(context);
+  }
+});
+
+app.post('/render-pdf', async (req, res) => {
+  const {
+    html,
+    paperSize = 'A4',
+    marginTop = 20,
+    marginRight = 20,
+    marginBottom = 25,
+    marginLeft = 30,
+  } = req.body || {};
+
+  if (!html || typeof html !== 'string') {
+    return res.status(400).json({ error: 'html wajib diisi' });
+  }
+
+  let context = null;
+  try {
+    const browser = await getSharedBrowser(null);
+    context = await browser.createBrowserContext();
+    const page = await context.newPage();
+
+    await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 10000 });
+    // Tunggu gambar selesai dimuat (maksimal 2.5 detik agar tidak pernah hang)
+    await page.evaluate(() => {
+      return Promise.race([
+        Promise.all(
+          Array.from(document.images).map((img) =>
+            img.complete
+              ? Promise.resolve()
+              : new Promise((resolve) => {
+                  img.addEventListener('load', resolve, { once: true });
+                  img.addEventListener('error', resolve, { once: true });
+                })
+          )
+        ),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    });
+    await page.emulateMediaType('print');
+
+    const isF4 = paperSize === 'F4';
+    const pdfOptions = {
+      printBackground: true,
+      preferCSSPageSize: false,
+      margin: {
+        top: `${marginTop}mm`,
+        right: `${marginRight}mm`,
+        bottom: `${marginBottom}mm`,
+        left: `${marginLeft}mm`,
+      },
+    };
+    if (isF4) {
+      pdfOptions.width = '215mm';
+      pdfOptions.height = '330mm';
+    } else {
+      pdfOptions.format = 'A4';
+    }
+
+    const pdfBuffer = await page.pdf(pdfOptions);
+    res.set('Content-Type', 'application/pdf');
+    res.send(Buffer.from(pdfBuffer));
+  } catch (err) {
+    console.error('[Render-PDF] Error:', err.message);
     res.status(500).json({ error: err.message });
   } finally {
     if (context) await closePage(context);

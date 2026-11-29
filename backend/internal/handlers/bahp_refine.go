@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type BahpRefinementRequest struct {
@@ -35,9 +37,21 @@ type BahpRefinementResponse struct {
 	Error              string `json:"error,omitempty"`
 }
 
-// RefineBahp handles POST /api/ai/refine-bahp
-// Uses Gemini API to generate legally-worded Indonesian procurement text
+type RefineBahpHandler struct {
+	db *gorm.DB
+}
+
+func NewRefineBahpHandler(db *gorm.DB) *RefineBahpHandler {
+	return &RefineBahpHandler{db: db}
+}
+
+// RefineBahp handles POST /api/ai/refine-bahp (package-level fallback)
 func RefineBahp(w http.ResponseWriter, r *http.Request) {
+	(&RefineBahpHandler{db: nil}).Handle(w, r)
+}
+
+// Handle processes POST /api/ai/refine-bahp using DB-backed AI key fallback
+func (h *RefineBahpHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	setCORSHeaders(w)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
@@ -47,22 +61,6 @@ func RefineBahp(w http.ResponseWriter, r *http.Request) {
 	var req BahpRefinementRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	// Get AI provider and key — prefer from request, fallback to env
-	provider := req.AIProvider
-	apiKey := req.AIKey
-	if apiKey == "" {
-		apiKey = os.Getenv("GEMINI_API_KEY")
-		provider = "gemini"
-	}
-	if apiKey == "" {
-		apiKey = os.Getenv("GROQ_API_KEY")
-		provider = "groq"
-	}
-	if apiKey == "" {
-		writeError(w, http.StatusBadRequest, "AI API key tidak tersedia. Harap atur API key di menu Pengaturan Admin.")
 		return
 	}
 
@@ -108,26 +106,17 @@ Gunakan bahasa Indonesia yang formal, lugas, dan sesuai terminologi hukum pengad
 		req.PPName, req.PPKName, req.UnitName,
 		req.HasExceptions, req.ExceptionNotes, string(itemsJSON))
 
-	var aiResponse string
-	var err error
-
-	switch provider {
-	case "gemini":
-		aiResponse, err = callGeminiAPI(apiKey, prompt)
-	case "groq":
-		aiResponse, err = callGroqAPI(apiKey, prompt)
-	default:
-		aiResponse, err = callGeminiAPI(apiKey, prompt)
-	}
-
+	aiResponse, err := callAIWithFallback(h.db, req.AIProvider, req.AIKey, prompt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Gagal memanggil AI: "+err.Error())
 		return
 	}
 
+	cleaned := stripMarkdownJSON(aiResponse)
+
 	// Try to parse AI response as JSON
 	var refined BahpRefinementResponse
-	if jsonErr := json.Unmarshal([]byte(aiResponse), &refined); jsonErr != nil {
+	if jsonErr := json.Unmarshal([]byte(cleaned), &refined); jsonErr != nil {
 		// AI returned non-JSON — wrap it
 		refined = BahpRefinementResponse{
 			Success:      true,
@@ -140,9 +129,112 @@ Gunakan bahasa Indonesia yang formal, lugas, dan sesuai terminologi hukum pengad
 	writeJSON(w, http.StatusOK, refined)
 }
 
-func callGeminiAPI(apiKey, prompt string) (string, error) {
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=%s", apiKey)
+func callGeminiGenerate(client *http.Client, model, apiKey string, bodyBytes []byte) (string, bool, error) {
+	// model may already include "models/" prefix from ListModels
+	modelPath := model
+	if !strings.HasPrefix(modelPath, "models/") {
+		modelPath = "models/" + modelPath
+	}
+	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/%s:generateContent?key=%s", modelPath, apiKey)
+	resp, err := client.Post(url, "application/json", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", true, err
+	}
+	defer resp.Body.Close()
 
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", true, err
+	}
+
+	var geminiResp struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+
+	if err := json.Unmarshal(respBytes, &geminiResp); err != nil {
+		return "", true, fmt.Errorf("parse error: %v, body: %s", err, string(respBytes[:min(200, len(respBytes))]))
+	}
+	if geminiResp.Error != nil {
+		msgLower := strings.ToLower(geminiResp.Error.Message)
+		isModelErr := geminiResp.Error.Code == 404 ||
+			strings.Contains(msgLower, "not found") ||
+			strings.Contains(msgLower, "not supported") ||
+			strings.Contains(msgLower, "no longer available") ||
+			strings.Contains(msgLower, "deprecated")
+		return "", isModelErr, fmt.Errorf("Gemini error: %s", geminiResp.Error.Message)
+	}
+	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
+		return "", true, fmt.Errorf("no response from Gemini")
+	}
+
+	return geminiResp.Candidates[0].Content.Parts[0].Text, false, nil
+}
+
+func discoverGeminiModels(client *http.Client, apiKey string) []string {
+	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models?key=%s", apiKey)
+	resp, err := client.Get(url)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil
+	}
+
+	var listResp struct {
+		Models []struct {
+			Name                       string   `json:"name"`
+			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(respBytes, &listResp); err != nil {
+		return nil
+	}
+
+	var flashModels []string
+	var otherModels []string
+	for _, m := range listResp.Models {
+		supportsGen := false
+		for _, method := range m.SupportedGenerationMethods {
+			if method == "generateContent" {
+				supportsGen = true
+				break
+			}
+		}
+		if !supportsGen {
+			continue
+		}
+		lower := strings.ToLower(m.Name)
+		if strings.Contains(lower, "embedding") || strings.Contains(lower, "imagen") || strings.Contains(lower, "tts") || strings.Contains(lower, "aqa") {
+			continue
+		}
+		if strings.Contains(lower, "flash") {
+			flashModels = append(flashModels, m.Name)
+		} else {
+			otherModels = append(otherModels, m.Name)
+		}
+	}
+	return append(flashModels, otherModels...)
+}
+
+func callGeminiAPI(apiKey, prompt string) (string, error) {
+	models := []string{
+		"gemini-3.5-flash-lite",
+		"gemini-3.5-flash",
+		"gemini-2.5-flash",
+		"gemini-2.5-flash-lite",
+	}
 	body := map[string]interface{}{
 		"contents": []map[string]interface{}{
 			{
@@ -156,43 +248,34 @@ func callGeminiAPI(apiKey, prompt string) (string, error) {
 			"maxOutputTokens": 2048,
 		},
 	}
-
 	bodyBytes, _ := json.Marshal(body)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(bodyBytes))
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
+	client := &http.Client{Timeout: 30 * time.Second}
 
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-
-	var geminiResp struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
+	var lastErr error
+	for _, model := range models {
+		text, shouldRetry, err := callGeminiGenerate(client, model, apiKey, bodyBytes)
+		if err == nil {
+			return text, nil
+		}
+		lastErr = err
+		if !shouldRetry {
+			return "", lastErr
+		}
 	}
 
-	if err := json.Unmarshal(respBytes, &geminiResp); err != nil {
-		return "", fmt.Errorf("parse error: %v, body: %s", err, string(respBytes[:min(200, len(respBytes))]))
-	}
-	if geminiResp.Error != nil {
-		return "", fmt.Errorf("Gemini error: %s", geminiResp.Error.Message)
-	}
-	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
-		return "", fmt.Errorf("no response from Gemini")
+	// Auto-discover available models for this API key via ListModels
+	for _, model := range discoverGeminiModels(client, apiKey) {
+		text, shouldRetry, err := callGeminiGenerate(client, model, apiKey, bodyBytes)
+		if err == nil {
+			return text, nil
+		}
+		lastErr = err
+		if !shouldRetry {
+			return "", lastErr
+		}
 	}
 
-	return geminiResp.Candidates[0].Content.Parts[0].Text, nil
+	return "", lastErr
 }
 
 func callGroqAPI(apiKey, prompt string) (string, error) {

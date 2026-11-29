@@ -4,8 +4,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
+
+	"gorm.io/gorm"
 )
+
+type RefineExceptionHandler struct {
+	db *gorm.DB
+}
+
+func NewRefineExceptionHandler(db *gorm.DB) *RefineExceptionHandler {
+	return &RefineExceptionHandler{db: db}
+}
+
+// RefineException handles POST /api/ai/refine-exception (package-level fallback)
+func RefineException(w http.ResponseWriter, r *http.Request) {
+	(&RefineExceptionHandler{db: nil}).Handle(w, r)
+}
 
 type AIExceptionRequest struct {
 	UserNote   string `json:"user_note"`
@@ -23,9 +37,8 @@ type AIExceptionResponse struct {
 	Error        string `json:"error,omitempty"`
 }
 
-// RefineException handles POST /api/ai/refine-exception
-// Analyzes the PP's reason for a deviation, gives legal advice, and provides formal text.
-func RefineException(w http.ResponseWriter, r *http.Request) {
+// Handle processes POST /api/ai/refine-exception using DB-backed AI key fallback
+func (h *RefineExceptionHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	setCORSHeaders(w)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
@@ -35,22 +48,6 @@ func RefineException(w http.ResponseWriter, r *http.Request) {
 	var req AIExceptionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	// Get AI provider and key
-	provider := req.AIProvider
-	apiKey := req.AIKey
-	if apiKey == "" {
-		apiKey = os.Getenv("GEMINI_API_KEY")
-		provider = "gemini"
-	}
-	if apiKey == "" {
-		apiKey = os.Getenv("GROQ_API_KEY")
-		provider = "groq"
-	}
-	if apiKey == "" {
-		writeError(w, http.StatusBadRequest, "AI API key tidak tersedia. Harap atur API key di menu Pengaturan Admin.")
 		return
 	}
 
@@ -72,18 +69,7 @@ Hasilkan JSON dengan format persis seperti ini:
 }
 Output HANYA JSON murni tanpa markdown block.`, req.ItemName, req.ItemStatus, req.UserNote)
 
-	var aiResponse string
-	var err error
-
-	switch provider {
-	case "gemini":
-		aiResponse, err = callGeminiAPI(apiKey, prompt)
-	case "groq":
-		aiResponse, err = callGroqAPI(apiKey, prompt)
-	default:
-		aiResponse, err = callGeminiAPI(apiKey, prompt)
-	}
-
+	aiResponse, err := callAIWithFallback(h.db, req.AIProvider, req.AIKey, prompt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Gagal memanggil AI: "+err.Error())
 		return

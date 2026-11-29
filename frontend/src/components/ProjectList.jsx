@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
+import { getMethodBadgeInfo } from '../utils/methodBadge'
 
 const STATUS_CONFIG = {
   'Draft':                   { color: 'text-sky-700 bg-sky-50 border-sky-200',         dot: 'bg-sky-400',      label: 'Draft' },
@@ -525,10 +526,21 @@ export default function ProjectList() {
                         })()}
                       </td>
                       <td className="px-4 py-4 text-center">
-                        <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-medium">
-                          <svg className="w-3 h-3 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-                          E-Purchasing
-                        </span>
+                        {(() => {
+                          const methodBadge = getMethodBadgeInfo(
+                            parsedData?.selectedPack?.method || parsedData?.dppSpecs?.metodePemilihan
+                          );
+                          return (
+                            <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${methodBadge.badgeClass}`}>
+                              {methodBadge.isAlertMethod ? (
+                                <span className={`w-1.5 h-1.5 rounded-full ${methodBadge.dotClass}`}></span>
+                              ) : (
+                                <svg className="w-3 h-3 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+                              )}
+                              {methodBadge.label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-4 text-center">
                         <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold border px-2.5 py-1 rounded-full ${cfg.color}`}>

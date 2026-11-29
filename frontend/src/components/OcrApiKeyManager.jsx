@@ -45,7 +45,7 @@ const PROVIDERS = {
     url: 'https://aistudio.google.com/app/apikey',
     prefix: 'AIzaSy',
     placeholder: 'AIzaSy... atau AQ...',
-    help: 'Gemini 1.5 Pro sangat baik mendeteksi tulisan tangan. Mendukung format AIzaSy & AQ.'
+    help: 'Gemini 3.5 Flash / Flash Lite sangat baik mendeteksi tulisan tangan. Mendukung format AIzaSy & AQ.'
   },
   mistral: {
     id: 'mistral',
@@ -341,31 +341,59 @@ export default function OcrApiKeyManager() {
     }
   };
 
-  const handleTestExistingKey = (providerId) => {
+  const handleTestExistingKey = async (providerId) => {
     setTestingId(providerId);
     setTestResults(prev => ({ ...prev, [providerId]: null }));
     const key = apiKeys[providerId];
 
-    setTimeout(() => {
-      if (key && !key.toLowerCase().includes('fail')) {
-        setTestResults(prev => ({
-          ...prev,
-          [providerId]: {
-            success: true,
-            message: `Test koneksi sukses! ${PROVIDERS[providerId].name} terhubung.`
-          }
-        }));
-      } else {
-        setTestResults(prev => ({
-          ...prev,
-          [providerId]: {
-            success: false,
-            message: `Test koneksi gagal untuk ${PROVIDERS[providerId].name}.`
-          }
-        }));
-      }
+    if (!key) {
+      setTestResults(prev => ({
+        ...prev,
+        [providerId]: { success: false, message: `API Key ${PROVIDERS[providerId].name} belum diisi.` }
+      }));
       setTestingId(null);
-    }, 1000);
+      return;
+    }
+
+    try {
+      let testSuccess = false;
+      let testMsg = '';
+
+      if (providerId === 'ollama') {
+        const res = await fetch(key + '/api/tags', { signal: AbortSignal.timeout(5000) });
+        testSuccess = res.ok;
+        testMsg = testSuccess ? 'Server Ollama lokal berhasil dihubungi.' : 'Server Ollama tidak merespons.';
+      } else {
+        const res = await fetch('/api/ai/refine-text', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            raw_text: 'tes koneksi api key',
+            context: 'Test Koneksi',
+            ai_provider: providerId,
+            ai_key: key
+          }),
+          signal: AbortSignal.timeout(20000)
+        });
+        const data = await res.json();
+        testSuccess = data.success && !!data.refined_text;
+        testMsg = testSuccess
+          ? `Test koneksi sukses! ${PROVIDERS[providerId].name} terhubung.`
+          : `Test gagal: ${data.error || 'Respons tidak valid dari provider.'}`;
+      }
+
+      setTestResults(prev => ({
+        ...prev,
+        [providerId]: { success: testSuccess, message: testMsg }
+      }));
+    } catch (e) {
+      setTestResults(prev => ({
+        ...prev,
+        [providerId]: { success: false, message: `Tidak dapat menghubungi ${PROVIDERS[providerId].name}: ${e.message}` }
+      }));
+    } finally {
+      setTestingId(null);
+    }
   };
 
   // Helper to mask API keys for presentation if needed

@@ -98,6 +98,9 @@ func main() {
 	addendumHandler := handlers.NewAddendumHandler(gormDB)
 	refineTextHandler := handlers.NewRefineTextHandler(gormDB)
 	validatePPNHandler := handlers.NewValidatePPNHandler(gormDB)
+	refineBahpHandler := handlers.NewRefineBahpHandler(gormDB)
+	refineExceptionHandler := handlers.NewRefineExceptionHandler(gormDB)
+	generateSpecHandler := handlers.NewGenerateSpecHandler(gormDB)
 
 	mux := http.NewServeMux()
 
@@ -224,7 +227,7 @@ func main() {
 	mux.HandleFunc("OPTIONS /api/survey/run", handlers.RunSurveyOptions)
 
 	// AI BAHP Refinement endpoint
-	mux.HandleFunc("POST /api/ai/refine-bahp", handlers.RefineBahp)
+	mux.HandleFunc("POST /api/ai/refine-bahp", refineBahpHandler.Handle)
 	mux.HandleFunc("OPTIONS /api/ai/refine-bahp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -233,7 +236,7 @@ func main() {
 	})
 
 	// AI Exception Refinement endpoint
-	mux.HandleFunc("POST /api/ai/refine-exception", handlers.RefineException)
+	mux.HandleFunc("POST /api/ai/refine-exception", refineExceptionHandler.Handle)
 	mux.HandleFunc("OPTIONS /api/ai/refine-exception", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -251,7 +254,7 @@ func main() {
 	})
 
 	// AI Generate Spec endpoint
-	mux.HandleFunc("POST /api/ai/generate-spec", handlers.GenerateSpec)
+	mux.HandleFunc("POST /api/ai/generate-spec", generateSpecHandler.Handle)
 	mux.HandleFunc("OPTIONS /api/ai/generate-spec", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -265,6 +268,15 @@ func main() {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-AI-Provider, X-AI-Key")
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// Native Chromium PDF Render endpoint (via pbj-survey-service Puppeteer)
+	mux.HandleFunc("POST /api/pdf/render", handlers.RenderPDF)
+	mux.HandleFunc("OPTIONS /api/pdf/render", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 		w.WriteHeader(http.StatusOK)
 	})
 
