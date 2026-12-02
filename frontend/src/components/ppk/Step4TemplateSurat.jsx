@@ -23,6 +23,7 @@ import {
 } from '../../config/maintenanceConfig';
 import { getTimeConfigForPackage, getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
 import { loadUsers, getCachedUsers, resolveActiveOfficial } from '../../utils/userStore';
+import { calculateLineTotalInaproc } from '../../utils/ppnDetector';
 
 export const injectSignatureHelper = (htmlContent, name, nip, imgHtml) => {
   if (!nip) return htmlContent;
@@ -170,7 +171,7 @@ const getTteBadge = (name, nip) => {
     <line x1="90" y1="48" x2="210" y2="48" stroke="%23cbd5e1" stroke-width="1" />
     <text x="90" y="58" font-size="6.5" font-weight="bold" fill="%230f172a">${name}</text>
     <text x="90" y="68" font-size="6" fill="%23475569">NIP: ${nip}</text>
-    <text x="90" y="78" font-size="5" font-weight="bold" fill="%2316a34a">✓ VERIFIED &amp; SECURED BY BSSN</text>
+    <text x="90" y="78" font-size="5" font-weight="bold" fill="%2316a34a">âœ“ VERIFIED &amp; SECURED BY BSSN</text>
   </svg>`;
   return `data:image/svg+xml;utf8,${svg}`;
 };
@@ -184,11 +185,11 @@ export default function Step4TemplateSurat() {
     step, setStep,
     aiError, setAiError,
     hpsValue, isHpsExemptSelected,
-    surveyData, hpsPrices, negotiatedPrices, getPackageItems,
+    surveyData, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, ppnExemptItems, getPackageItems,
     tanggalSurat, setTanggalSurat,
     selectedTplId, setSelectedTplId, autoComparator,
     selectedNdTplId, setSelectedNdTplId,
-    comparisons, currentProjectId, status, loadProjectData, handleSimpanPaket
+    comparisons, currentProjectId, status, loadProjectData, handleSimpanPaket, namaAcara
   } = usePPK();
 
   // Load daftar user dari backend atau fallback cache lokal agar data PP & PPK selalu akurat
@@ -221,6 +222,99 @@ export default function Step4TemplateSurat() {
   const [activeDocPreview, setActiveDocPreview] = useState(null);
   const [isEnhancingDPP, setIsEnhancingDPP] = useState({});
   const [isFinalizing, setIsFinalizing] = useState(false);
+  const [existingNumberIndex, setExistingNumberIndex] = useState([]);
+
+  // Ambil daftar nomor surat dari seluruh paket yang sudah tersimpan untuk deteksi duplikasi & saran nomor urut berikutnya
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/projects')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((rows) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        const parsed = [];
+        rows.forEach((proj) => {
+          if (currentProjectId && String(proj.id) === String(currentProjectId)) return;
+          if (satkerId && proj.idSatker && String(proj.idSatker) !== String(satkerId)) return;
+          let meta = {};
+          try {
+            const desc = typeof proj.description === 'string' ? JSON.parse(proj.description) : (proj.description || {});
+            meta = desc.packageMetadata || {};
+          } catch {
+            meta = {};
+          }
+          const nums = [meta.nomor_dpp, meta.nomor_nd, meta.nomor_bahp, meta.nomor_spk, meta.nomor_skp]
+            .map((s) => (s || '').trim())
+            .filter(Boolean);
+          if (nums.length === 0) return;
+
+          const seqMatches = nums
+            .map((n) => {
+              const m = n.match(/^[^/]+\/([^/]+)\//);
+              return m ? m[1].trim() : '';
+            })
+            .filter(Boolean);
+
+          parsed.push({
+            id: proj.id,
+            name: proj.name || 'Paket Tanpa Nama',
+            nums: nums.map((n) => n.toLowerCase()),
+            seqs: seqMatches,
+            seqInts: seqMatches.map((s) => parseInt(s, 10)).filter((n) => !Number.isNaN(n) && n > 0),
+          });
+        });
+        setExistingNumberIndex(parsed);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProjectId, satkerId]);
+
+  const currentSeqStr = useMemo(() => {
+    const m = (packageMetadata.nomor_dpp || '').match(/^[^/]+\/([^/]+)\//);
+    return m ? m[1].trim() : '';
+  }, [packageMetadata.nomor_dpp]);
+
+  const currentSeqInt = useMemo(() => {
+    const n = parseInt(currentSeqStr, 10);
+    return !Number.isNaN(n) && n > 0 ? n : null;
+  }, [currentSeqStr]);
+
+  const duplicateNumberMatches = useMemo(() => {
+    const curFullNums = [
+      packageMetadata.nomor_dpp,
+      packageMetadata.nomor_nd,
+      packageMetadata.nomor_bahp,
+      packageMetadata.nomor_spk,
+      packageMetadata.nomor_skp,
+    ]
+      .map((s) => (s || '').trim().toLowerCase())
+      .filter(Boolean);
+
+    if (curFullNums.length === 0 && currentSeqInt === null) return [];
+
+    return existingNumberIndex.filter((item) => {
+      const exactMatch = curFullNums.some((n) => item.nums.includes(n));
+      const seqMatch = currentSeqInt !== null && item.seqInts.includes(currentSeqInt);
+      return exactMatch || seqMatch;
+    });
+  }, [existingNumberIndex, packageMetadata, currentSeqInt]);
+
+  const nextSuggestedSeq = useMemo(() => {
+    let maxSeq = 0;
+    let padWidth = 5;
+    existingNumberIndex.forEach((item) => {
+      item.seqInts.forEach((n) => {
+        if (n > maxSeq) maxSeq = n;
+      });
+      item.seqs.forEach((s) => {
+        if (/^\d+$/.test(s) && s.length >= 3) {
+          padWidth = Math.max(padWidth, s.length);
+        }
+      });
+    });
+    return String(maxSeq + 1).padStart(padWidth, '0');
+  }, [existingNumberIndex]);
 
   const handleFinalizeBudget = async () => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -239,7 +333,7 @@ export default function Step4TemplateSurat() {
 
     setIsFinalizing(true);
     try {
-      // 💡 CRITICAL PERMANENCE FIX: Simpan 100% data Rincian DPA, Hasil Survei & Bukti Screenshot ke Database Server DULU sebelum mengunci!
+      // ðŸ’¡ CRITICAL PERMANENCE FIX: Simpan 100% data Rincian DPA, Hasil Survei & Bukti Screenshot ke Database Server DULU sebelum mengunci!
       if (isLock && handleSimpanPaket) {
         await handleSimpanPaket(true);
       }
@@ -263,7 +357,7 @@ export default function Step4TemplateSurat() {
         throw new Error(errData.error || `HTTP ${res.status}`);
       }
 
-      alert(isLock ? '🔒 Anggaran berhasil dikunci!' : '🔓 Kunci anggaran dibuka kembali. Paket kembali menjadi Draft.');
+      alert(isLock ? 'ðŸ”’ Anggaran berhasil dikunci!' : 'ðŸ”“ Kunci anggaran dibuka kembali. Paket kembali menjadi Draft.');
       if (loadProjectData) {
         await loadProjectData(targetId);
       }
@@ -602,6 +696,11 @@ export default function Step4TemplateSurat() {
     setIsExportingZip(true);
     try {
       const zip = new JSZip();
+      const seqFolderPrefix = currentSeqStr ? currentSeqStr.padStart(5, '0') : '';
+      const rawZipName = buildZipArchiveName(selectedPack, packageMetadata, namaAcara);
+      const baseFolderName = rawZipName.replace(/\.zip$/i, '');
+      const folderInZip = seqFolderPrefix ? `${seqFolderPrefix} - ${baseFolderName}` : baseFolderName;
+      const targetZipFolder = zip.folder(folderInZip);
       for (let i = 0; i < selectedDocIds.length; i++) {
         const docId = selectedDocIds[i];
         setZipProgress(`Membuat PDF (${i + 1}/${selectedDocIds.length}): ${docId.toUpperCase()}...`);
@@ -629,7 +728,7 @@ export default function Step4TemplateSurat() {
           const blob = await buildPdfBlobFromElement(printSheet, docSettings);
           if (blob) {
             const filename = `${buildDocumentFilename(docId, packageMetadata, docSettings)}.pdf`;
-            zip.file(filename, blob);
+            targetZipFolder.file(filename, blob);
           }
         }
       }
@@ -638,12 +737,15 @@ export default function Step4TemplateSurat() {
       const url = URL.createObjectURL(zipBlob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = buildZipArchiveName(selectedPack);
+      link.download = `${folderInZip}.zip`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
       setShowZipModal(false);
+    } catch (err) {
+      console.error('Gagal mengunduh ZIP:', err);
+      alert('Gagal membuat arsip ZIP: ' + (err?.message || 'Terjadi kesalahan'));
     } finally {
       setActiveDocPreview(prevDoc);
       setIsExportingZip(false);
@@ -696,16 +798,44 @@ export default function Step4TemplateSurat() {
                       <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Sumber Dana</label>
                       <input type="text" value={packageMetadata.sumber_dana || ''} onChange={(e) => setPackageMetadata({...packageMetadata, sumber_dana: e.target.value})} placeholder="Sumber Dana" className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none transition-colors" />
                     </div>
-                    <div className="md:col-span-2 bg-gradient-to-r from-indigo-50 to-sky-50 border border-indigo-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className={`md:col-span-2 rounded-xl p-3 flex flex-col gap-2 border ${duplicateNumberMatches.length > 0 ? 'bg-rose-50 border-rose-300' : 'bg-gradient-to-r from-indigo-50 to-sky-50 border-indigo-200'}`}>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex-1">
                         <label className="block text-[10px] font-black text-indigo-900 uppercase tracking-wider mb-0.5">
-                          ⚡ Input Nomor Urut Surat (Otomatis Isi Semua Nomor Dokumen)
+                          âš¡ Input Nomor Urut Surat (Otomatis Isi Semua Nomor Dokumen)
                         </label>
                         <p className="text-[10px] text-slate-600">
                           Cukup ketik nomor urutnya saja (misal <span className="font-mono font-bold text-indigo-700">038</span>), maka Nomor DPP, Nota Dinas, BAHP, SPK, dan SKP otomatis terisi sesuai format satker.
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const seq = nextSuggestedSeq;
+                            const existing = packageMetadata.nomor_dpp || '';
+                            const parts = existing.split('/');
+                            const fmtParts = (docSettings?.formatNomorSurat || '').split('/');
+                            const deptUpper = (currentUser?.department || '').toLowerCase().includes('besuk')
+                              ? 'KEC.BESUK'
+                              : ((currentUser?.department || 'PBJ').toUpperCase().replace(/^KECAMATAN\s+/i, 'KEC.').replace(/[^A-Z0-9.]+/g, ''));
+                            const prefix = (parts.length >= 5 && parts[0]) ? parts[0] : ((fmtParts[0] && fmtParts[0] !== '{nomor}') ? fmtParts[0] : '000.3.1');
+                            const satkerCode = (parts.length >= 5 && parts[3]) ? parts[3] : (fmtParts.length >= 3 && !fmtParts[2].includes('{') ? fmtParts[2] : deptUpper);
+                            const tahun = (parts.length >= 5 && parts[4]) ? parts[4] : String(packageMetadata.tahun_anggaran || new Date().getFullYear());
+                            setPackageMetadata(prev => ({
+                              ...prev,
+                              nomor_dpp: `${prefix}/${seq}/DPP/${satkerCode}/${tahun}`,
+                              nomor_nd: `${prefix}/${seq}/ND/${satkerCode}/${tahun}`,
+                              nomor_bahp: `${prefix}/${seq}/BAHP/${satkerCode}/${tahun}`,
+                              nomor_spk: `${prefix}/${seq}/SPK/${satkerCode}/${tahun}`,
+                              nomor_skp: `${prefix}/${seq}/SKP-K/${satkerCode}/${tahun}`,
+                            }));
+                          }}
+                          className="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                          title="Otomatis isi dengan nomor urut berikutnya yang belum terpakai di sistem"
+                        >
+                          Pakai No. {nextSuggestedSeq}
+                        </button>
                         <input
                           type="text"
                           value={(() => {
@@ -744,11 +874,22 @@ export default function Step4TemplateSurat() {
                               nomor_skp: `${prefix}/${seq}/SKP-K/${satkerCode}/${tahun}`,
                             }));
                           }}
-                          placeholder="Ketik nomor, mis: 038"
-                          className="w-44 text-sm px-3 py-2 border-2 border-indigo-400 rounded-lg focus:border-indigo-600 bg-white font-mono font-black text-indigo-950 outline-none shadow-sm"
+                          placeholder={`Ketik nomor, mis: ${nextSuggestedSeq}`}
+                          className={`w-44 text-sm px-3 py-2 border-2 rounded-lg bg-white font-mono font-black outline-none shadow-sm ${duplicateNumberMatches.length > 0 ? 'border-rose-500 text-rose-900 focus:border-rose-600' : 'border-indigo-400 text-indigo-950 focus:border-indigo-600'}`}
                         />
                       </div>
                     </div>
+                    </div>
+                    {duplicateNumberMatches.length > 0 && (
+                      <div className="md:col-span-2 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-300 rounded-lg px-3 py-2 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>
+                          Nomor surat/urut ini sudah terpakai pada paket lain:{' '}
+                          {duplicateNumberMatches.slice(0, 2).map((m) => `"${m.name}" (#${m.id})`).join(', ')}
+                          {duplicateNumberMatches.length > 2 ? ` (+${duplicateNumberMatches.length - 2} lainnya)` : ''}. Disarankan ganti ke <span className="font-mono underline">{nextSuggestedSeq}</span>.
+                        </span>
+                      </div>
+                    )}
                     <div>
                       <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Nomor DPP (Manual)</label>
                       <input 
@@ -806,7 +947,7 @@ export default function Step4TemplateSurat() {
                             className="text-[9px] font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
                             title="Samakan dengan format nomor DPP (ganti DPP menjadi ND)"
                           >
-                            ↺ Samakan dgn DPP
+                            â†º Samakan dgn DPP
                           </button>
                         )}
                       </div>
@@ -839,7 +980,7 @@ export default function Step4TemplateSurat() {
                             className="text-[9px] font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
                             title="Samakan dengan format nomor DPP (ganti DPP menjadi BAHP)"
                           >
-                            ↺ Samakan dgn DPP
+                            â†º Samakan dgn DPP
                           </button>
                         )}
                       </div>
@@ -970,11 +1111,11 @@ export default function Step4TemplateSurat() {
                         </>
                       ) : status === 'Final' ? (
                         <>
-                          🔓 Buka Kunci Anggaran
+                          ðŸ”“ Buka Kunci Anggaran
                         </>
                       ) : (
                         <>
-                          🔒 Finalisasi & Kunci Anggaran
+                          ðŸ”’ Finalisasi & Kunci Anggaran
                         </>
                       )}
                     </button>
@@ -1486,7 +1627,7 @@ export default function Step4TemplateSurat() {
                                 disabled={isEnhancingDPP['spesifikasiLayanan'] || status === 'Final'}
                                 className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                               >
-                                {isEnhancingDPP['spesifikasiLayanan'] ? '✨ Memproses AI...' : (dppSpecs.spesifikasiLayanan?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
+                                {isEnhancingDPP['spesifikasiLayanan'] ? 'âœ¨ Memproses AI...' : (dppSpecs.spesifikasiLayanan?.trim() ? 'âœ¨ Rapikan & Sesuaikan Template (AI)' : 'âœ¨ Beri Saran (AI)')}
                               </button>
                             </div>
                             <textarea
@@ -1509,7 +1650,7 @@ export default function Step4TemplateSurat() {
                                 disabled={isEnhancingDPP['justifikasiMerek'] || status === 'Final'}
                                 className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                               >
-                                {isEnhancingDPP['justifikasiMerek'] ? '✨ Memproses AI...' : (dppSpecs.justifikasiMerek?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
+                                {isEnhancingDPP['justifikasiMerek'] ? 'âœ¨ Memproses AI...' : (dppSpecs.justifikasiMerek?.trim() ? 'âœ¨ Rapikan & Sesuaikan Template (AI)' : 'âœ¨ Beri Saran (AI)')}
                               </button>
                             </div>
                             <textarea
@@ -1533,7 +1674,7 @@ export default function Step4TemplateSurat() {
                               disabled={isEnhancingDPP['ketentuanBAST'] || status === 'Final'}
                               className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                             >
-                              {isEnhancingDPP['ketentuanBAST'] ? '✨ Memproses AI...' : (dppSpecs.ketentuanBAST?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
+                              {isEnhancingDPP['ketentuanBAST'] ? 'âœ¨ Memproses AI...' : (dppSpecs.ketentuanBAST?.trim() ? 'âœ¨ Rapikan & Sesuaikan Template (AI)' : 'âœ¨ Beri Saran (AI)')}
                             </button>
                           </div>
                           <textarea
@@ -1639,7 +1780,7 @@ export default function Step4TemplateSurat() {
                           <div className="flex justify-between items-center mb-1">
                             <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Spesifikasi Layanan Tambahan</label>
                             <button onClick={() => enhanceDPPTextWithAI('spesifikasiLayanan', dppSpecs.spesifikasiLayanan)} disabled={isEnhancingDPP['spesifikasiLayanan'] || status === 'Final'} className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer">
-                              {isEnhancingDPP['spesifikasiLayanan'] ? '✨ Memproses AI...' : (dppSpecs.spesifikasiLayanan?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
+                              {isEnhancingDPP['spesifikasiLayanan'] ? 'âœ¨ Memproses AI...' : (dppSpecs.spesifikasiLayanan?.trim() ? 'âœ¨ Rapikan & Sesuaikan Template (AI)' : 'âœ¨ Beri Saran (AI)')}
                             </button>
                           </div>
                           <textarea disabled={status === 'Final'} value={dppSpecs.spesifikasiLayanan || ''} onChange={(e) => setDppSpecs({...dppSpecs, spesifikasiLayanan: e.target.value})} placeholder="Contoh: Barang harus diantar beserta teknisi..." className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none min-h-[60px] resize-y disabled:bg-slate-50 disabled:text-slate-500"></textarea>
@@ -1649,7 +1790,7 @@ export default function Step4TemplateSurat() {
                           <div className="flex justify-between items-center mb-1">
                             <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Justifikasi Pemilihan Merek</label>
                             <button onClick={() => enhanceDPPTextWithAI('justifikasiMerek', dppSpecs.justifikasiMerek)} disabled={isEnhancingDPP['justifikasiMerek'] || status === 'Final'} className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer">
-                              {isEnhancingDPP['justifikasiMerek'] ? '✨ Memproses AI...' : (dppSpecs.justifikasiMerek?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
+                              {isEnhancingDPP['justifikasiMerek'] ? 'âœ¨ Memproses AI...' : (dppSpecs.justifikasiMerek?.trim() ? 'âœ¨ Rapikan & Sesuaikan Template (AI)' : 'âœ¨ Beri Saran (AI)')}
                             </button>
                           </div>
                           <textarea disabled={status === 'Final'} value={dppSpecs.justifikasiMerek || ''} onChange={(e) => setDppSpecs({...dppSpecs, justifikasiMerek: e.target.value})} placeholder="Contoh: Merek ini sudah teruji kompatibilitasnya..." className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none min-h-[60px] resize-y disabled:bg-slate-50 disabled:text-slate-500"></textarea>
@@ -1660,7 +1801,7 @@ export default function Step4TemplateSurat() {
                         <div className="flex justify-between items-center mb-1">
                           <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Ketentuan Penyelesaian Pekerjaan & BAST (Syarat Pelunasan)</label>
                           <button onClick={() => enhanceDPPTextWithAI('ketentuanBAST', dppSpecs.ketentuanBAST)} disabled={isEnhancingDPP['ketentuanBAST'] || status === 'Final'} className="text-[9px] font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-0.5 rounded border border-indigo-200 transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer">
-                            {isEnhancingDPP['ketentuanBAST'] ? '✨ Memproses AI...' : (dppSpecs.ketentuanBAST?.trim() ? '✨ Rapikan & Sesuaikan Template (AI)' : '✨ Beri Saran (AI)')}
+                            {isEnhancingDPP['ketentuanBAST'] ? 'âœ¨ Memproses AI...' : (dppSpecs.ketentuanBAST?.trim() ? 'âœ¨ Rapikan & Sesuaikan Template (AI)' : 'âœ¨ Beri Saran (AI)')}
                           </button>
                         </div>
                         <textarea disabled={status === 'Final'} value={dppSpecs.ketentuanBAST || ''} onChange={(e) => setDppSpecs({...dppSpecs, ketentuanBAST: e.target.value})} placeholder="Penyelesaian paket pengadaan dan pencairan pembayaran 100% dilaksanakan setelah seluruh hasil pekerjaan diterima dengan baik serta ditandatangani Berita Acara Serah Terima (BAST) oleh PPK." className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:border-indigo-500 outline-none min-h-[60px] resize-y disabled:bg-slate-50 disabled:text-slate-500"></textarea>
@@ -1693,7 +1834,7 @@ export default function Step4TemplateSurat() {
                       onClick={() => setActiveDocPreview('bahp')}
                       className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 hover:border-indigo-300 px-5 py-3 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm"
                     >
-                      📜 Lihat & Download BAHP (Hasil Pemilihan)
+                      ðŸ“œ Lihat & Download BAHP (Hasil Pemilihan)
                     </button>
                     {isMaintenanceDoc && (
                       <>
@@ -1701,13 +1842,13 @@ export default function Step4TemplateSurat() {
                           onClick={() => setActiveDocPreview('spk')}
                           className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 px-5 py-3 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm"
                         >
-                          🛠️ Lihat SPK (Surat Perintah Kerja)
+                          ðŸ› ï¸ Lihat SPK (Surat Perintah Kerja)
                         </button>
                         <button
                           onClick={() => setActiveDocPreview('skp')}
                           className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 px-5 py-3 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm"
                         >
-                          🛡️ Lihat SKP (Kesanggupan Pemeliharaan)
+                          ðŸ›¡ï¸ Lihat SKP (Kesanggupan Pemeliharaan)
                         </button>
                       </>
                     )}
@@ -1873,14 +2014,14 @@ export default function Step4TemplateSurat() {
                       onClick={() => setActiveDocPreview('spk')}
                       className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${activeDocPreview === 'spk' ? 'bg-amber-500 text-white shadow-sm' : 'text-amber-800 bg-amber-50 hover:bg-amber-100'}`}
                     >
-                      🛠️ SPK
+                      ðŸ› ï¸ SPK
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveDocPreview('skp')}
                       className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${activeDocPreview === 'skp' ? 'bg-emerald-600 text-white shadow-sm' : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100'}`}
                     >
-                      🛡️ SKP
+                      ðŸ›¡ï¸ SKP
                     </button>
                   </>
                 )}
@@ -2113,6 +2254,13 @@ export default function Step4TemplateSurat() {
 
         map[item.no] = {
           price: negoPrice,
+          lineTotal: (negotiatedBeforeTaxPrices && negotiatedBeforeTaxPrices[item.name] !== undefined)
+            ? calculateLineTotalInaproc(
+                negotiatedBeforeTaxPrices[item.name],
+                Number(item.qty || 0),
+                typeof ppnExemptItems?.[item.name] === 'object' ? Boolean(ppnExemptItems?.[item.name]?.isExempt) : Boolean(ppnExemptItems?.[item.name])
+              ).grandTotal
+            : negoPrice * Number(item.qty || 0),
           tayang: tayangPrice,
           vendor: vendorName,
           linkSelected: prodLink,
@@ -2755,9 +2903,9 @@ export default function Step4TemplateSurat() {
 
                     const rows = [];
                     const totalRows = 1 + (p.comparators && p.comparators.length > 0 ? p.comparators.length : 0);
-                    const effectiveKatalogPrice = (hpsPrices && hpsPrices[item.name] !== undefined && Number(hpsPrices[item.name]) > 0)
-                      ? Number(hpsPrices[item.name])
-                      : (p.price || 0);
+                    const effectiveKatalogPrice = (p.price !== undefined && Number(p.price) > 0) ? Number(p.price) : (Number(hpsPrices?.[item.name]) || 0);
+
+
                     rows.push(
                       <tr key={`win-${pIdx}`}>
                         <td className="border border-slate-900 p-1 text-center font-bold" rowSpan={totalRows}>{pIdx + 1}</td>
@@ -2979,7 +3127,7 @@ export default function Step4TemplateSurat() {
     <div style={{ fontWeight: 'bold', fontSize: '11px', textTransform: 'uppercase', background: '#1e293b', color: 'white', padding: '6px 12px', marginBottom: '12px' }}>
       Barang {index + 1}: {p.name}
     </div>
-    {/* Blok per penyedia — semua seragam sebagai Penyedia Potensial */}
+    {/* Blok per penyedia â€” semua seragam sebagai Penyedia Potensial */}
     {allProviders.map((prov, pIdx) => (
       <div key={pIdx} style={{ border: '1.5px solid #64748b', background: '#ffffff', marginBottom: '16px', padding: '10px', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
         {/* Info penyedia */}
@@ -2987,7 +3135,7 @@ export default function Step4TemplateSurat() {
           <span style={{ fontSize: '9px', fontWeight: 'bold', textTransform: 'uppercase', background: '#f1f5f9', color: '#334155', padding: '2px 8px', borderRadius: '4px', border: '1px solid #cbd5e1' }}>
             Penyedia Potensial {pIdx + 1}
           </span>
-          <span style={{ fontSize: '11px', fontWeight: 'bold' }}>{prov.vendor} — Rp {(prov.price || 0).toLocaleString('id-ID')}</span>
+          <span style={{ fontSize: '11px', fontWeight: 'bold' }}>{prov.vendor} â€” Rp {(prov.price || 0).toLocaleString('id-ID')}</span>
         </div>
         {/* Screenshot */}
         {prov.img ? (
@@ -2995,12 +3143,12 @@ export default function Step4TemplateSurat() {
         ) : (
           <div style={{ width: '100%', minHeight: '120px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', border: '2px dashed #cbd5e1', background: '#f8fafc', padding: '16px', textAlign: 'center' }}>
             <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#94a3b8' }}>Screenshot Belum Tersedia</span>
-            <span style={{ fontSize: '9px', color: '#94a3b8', marginTop: '4px' }}>Klik "📸 Ambil Screenshot Bukti" di halaman persiapan survei</span>
+            <span style={{ fontSize: '9px', color: '#94a3b8', marginTop: '4px' }}>Klik "ðŸ“¸ Ambil Screenshot Bukti" di halaman persiapan survei</span>
           </div>
         )}
         {/* Tautan produk */}
         <div style={{ marginTop: '6px', fontSize: '8px', color: '#475569', wordBreak: 'break-all' }}>
-          🔗 <a href={prov.link} target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb' }}>{prov.link}</a>
+          ðŸ”— <a href={prov.link} target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb' }}>{prov.link}</a>
         </div>
       </div>
     ))}

@@ -26,6 +26,8 @@ const surveyQueue = {
       data: data,
       progress: 0,
       status: 'waiting',
+      activeIp: null,
+      proxyUsed: data.proxy || null,
       results: null,
       error: null
     });
@@ -42,9 +44,13 @@ async function processJob(jobId, data) {
   const updateProgress = async (percent) => {
      job.progress = percent;
   };
+  const setJobMeta = (meta = {}) => {
+    if (meta.activeIp !== undefined) job.activeIp = meta.activeIp;
+    if (meta.proxyUsed !== undefined) job.proxyUsed = meta.proxyUsed;
+  };
   
   try {
-     const results = await runSurveyTask(data, updateProgress);
+     const results = await runSurveyTask(data, updateProgress, setJobMeta);
      job.results = results;
      job.status = 'completed';
      job.progress = 100;
@@ -94,15 +100,123 @@ async function autoScroll(page) {
 // --- BROWSER POOL (Singleton + Isolated Context) ---
 let _sharedBrowser = null;
 let _currentProxy = null; // Menyimpan status proxy saat ini
+const PROXY_CONFIG_PATH = path.join(__dirname, 'proxy-config.json');
+
+function readProxyConfig() {
+  try {
+    if (fs.existsSync(PROXY_CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(PROXY_CONFIG_PATH, 'utf8'));
+      return {
+        activeProxy: parsed.activeProxy || null,
+        verifiedProxies: Array.isArray(parsed.verifiedProxies) ? parsed.verifiedProxies : []
+      };
+    }
+  } catch (err) {
+    console.warn('[ProxyConfig] Gagal membaca proxy-config.json:', err.message);
+  }
+  return { activeProxy: null, verifiedProxies: [] };
+}
+
+function writeProxyConfig(updates) {
+  const current = readProxyConfig();
+  const next = {
+    activeProxy: updates.activeProxy !== undefined ? (updates.activeProxy || null) : current.activeProxy,
+    verifiedProxies: updates.verifiedProxies !== undefined ? updates.verifiedProxies : current.verifiedProxies,
+    updatedAt: new Date().toISOString()
+  };
+  fs.writeFileSync(PROXY_CONFIG_PATH, JSON.stringify(next, null, 2));
+  return next;
+}
+
+function createProxyAgents(parsed) {
+  if (!parsed) return { agentHttp: undefined, agentHttps: undefined };
+  if (parsed.isSocks) {
+    const agent = new SocksProxyAgent(parsed.agentUrl);
+    return { agentHttp: agent, agentHttps: agent };
+  }
+  return {
+    agentHttp: new HttpProxyAgent(parsed.agentUrl),
+    agentHttps: new HttpsProxyAgent(parsed.agentUrl)
+  };
+}
+
+async function resolveOutgoingIp(proxyStr) {
+  const parsed = parseProxyString(proxyStr);
+  try {
+    const { agentHttp, agentHttps } = createProxyAgents(parsed);
+    const resp = await axios.get('https://api.ipify.org?format=json', {
+      httpAgent: agentHttp,
+      httpsAgent: agentHttps,
+      timeout: 4000
+    });
+    if (resp.data && resp.data.ip) return resp.data.ip;
+  } catch (err) {
+    console.warn('[ProxyIP] Gagal cek IP keluar via ipify:', err.message);
+  }
+  return parsed ? parsed.host : 'IP Server Langsung';
+}
+
+/**
+ * Parse proxy string in formats:
+ * - ip:port
+ * - ip:port:user:pass
+ * - [http|https|socks|socks4|socks5]://ip:port[:user:pass]
+ * - [http|https|socks|socks4|socks5]://user:pass@ip:port
+ */
+function parseProxyString(proxyStr) {
+  if (!proxyStr || typeof proxyStr !== 'string') return null;
+  const raw = proxyStr.trim();
+  if (!raw) return null;
+
+  let protocol = 'http';
+  let rest = raw;
+  const protoMatch = raw.match(/^(https?|socks[45]?):\/\/(.+)$/i);
+  if (protoMatch) {
+    protocol = protoMatch[1].toLowerCase();
+    if (protocol === 'socks') protocol = 'socks5';
+    rest = protoMatch[2];
+  }
+
+  let username = '';
+  let password = '';
+  let hostPort = rest;
+
+  if (rest.includes('@')) {
+    const atIdx = rest.lastIndexOf('@');
+    const authPart = rest.slice(0, atIdx);
+    hostPort = rest.slice(atIdx + 1);
+    const colonIdx = authPart.indexOf(':');
+    if (colonIdx !== -1) {
+      username = authPart.slice(0, colonIdx);
+      password = authPart.slice(colonIdx + 1);
+    } else {
+      username = authPart;
+    }
+  } else {
+    const parts = rest.split(':');
+    if (parts.length === 4) {
+      hostPort = `${parts[0]}:${parts[1]}`;
+      username = parts[2];
+      password = parts[3];
+    }
+  }
+
+  const hpParts = hostPort.split(':');
+  const host = hpParts[0];
+  const port = hpParts[1] || '80';
+  if (!host) return null;
+
+  const isSocks = protocol.startsWith('socks');
+  const serverArg = isSocks ? `${protocol}://${host}:${port}` : `${host}:${port}`;
+  const authPrefix = username && password ? `${encodeURIComponent(username)}:${encodeURIComponent(password)}@` : '';
+  const agentUrl = `${protocol}://${authPrefix}${host}:${port}`;
+
+  return { raw, protocol, isSocks, host, port, username, password, serverArg, agentUrl };
+}
 
 async function getSharedBrowser(proxyStr = null) {
-  let proxyHostPort = proxyStr;
-  
-  // Deteksi format IP:PORT:USER:PASS
-  if (proxyStr && proxyStr.split(':').length === 4) {
-    const parts = proxyStr.split(':');
-    proxyHostPort = `${parts[0]}:${parts[1]}`;
-  }
+  const parsedProxy = parseProxyString(proxyStr);
+  const proxyHostPort = parsedProxy ? parsedProxy.serverArg : null;
 
   // Jika browser sudah jalan tapi setting proxynya BERBEDA, kita matikan dulu
   if (_sharedBrowser && _sharedBrowser.isConnected() && _currentProxy !== proxyStr) {
@@ -154,9 +268,9 @@ async function createIsolatedPage(proxyStr = null) {
   await page.setViewport({ width: 900, height: 650, deviceScaleFactor: 2.0 });
   await page.setUserAgent(USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)]);
 
-  if (proxyStr && proxyStr.split(':').length === 4) {
-    const parts = proxyStr.split(':');
-    await page.authenticate({ username: parts[2], password: parts[3] });
+  const parsedProxy = parseProxyString(proxyStr);
+  if (parsedProxy && parsedProxy.username && parsedProxy.password) {
+    await page.authenticate({ username: parsedProxy.username, password: parsedProxy.password });
   }
 
   // Request Interception: Blokir aset tidak relevan untuk mempercepat loading
@@ -1309,12 +1423,15 @@ app.post('/api/survey/run', async (req, res) => {
     item.maxProviders = maxProviders;
   });
 
-  // Tambahkan job ke antrean Redis
-  console.log('Received payload items:', items);
-  const job = await surveyQueue.add('survey', { items });
+  // Ambil proxy dari payload atau fallback ke proxy aktif tersimpan di server
+  const effectiveProxy = req.body.proxy || readProxyConfig().activeProxy || null;
+
+  // Tambahkan job ke antrean
+  console.log(`Received payload items: ${items.length}, proxy: ${effectiveProxy || 'DIRECT'}`);
+  const job = await surveyQueue.add('survey', { items, proxy: effectiveProxy });
   console.log(`[Queue] Diterima Job ID: ${job.id} untuk ${items.length} item.`);
   
-  res.json({ jobId: job.id });
+  res.json({ jobId: job.id, proxyUsed: effectiveProxy });
 });
 
 app.get('/api/survey/status/:id', async (req, res) => {
@@ -1324,12 +1441,16 @@ app.get('/api/survey/status/:id', async (req, res) => {
   }
 
   let state = job.status;
+  const meta = {
+    activeIp: job.activeIp || null,
+    proxyUsed: job.proxyUsed || null,
+  };
   if (state === 'completed') {
-    return res.json({ status: 'completed', results: job.results, isCanceled: false });
+    return res.json({ status: 'completed', results: job.results, isCanceled: false, ...meta });
   } else if (state === 'failed') {
-    return res.json({ status: 'failed', error: job.error, isCanceled: false });
+    return res.json({ status: 'failed', error: job.error, isCanceled: false, ...meta });
   } else {
-    return res.json({ status: state, progress: job.progress, isCanceled: false });
+    return res.json({ status: state, progress: job.progress, isCanceled: false, ...meta });
   }
 });
 
@@ -1337,6 +1458,8 @@ app.post('/api/survey/find-comparator', async (req, res) => {
   const { query, originalVendor } = req.body;
   if (!query) return res.status(400).json({ error: 'Query is required' });
   
+  const effectiveProxy = req.body.proxy || readProxyConfig().activeProxy || null;
+  const parsedProxy = parseProxyString(effectiveProxy);
   const jobId = Date.now().toString() + '_' + Math.floor(Math.random() * 1000);
   let context;
   try {
@@ -1509,47 +1632,73 @@ app.post('/api/survey/screenshot', async (req, res) => {
     } catch { return false; }
   })();
   
+  const effectiveProxy = req.body.proxy || readProxyConfig().activeProxy || null;
+  const parsedProxy = parseProxyString(effectiveProxy);
   const jobId = Date.now().toString() + '_' + Math.floor(Math.random() * 1000);
-  try {
-    const browser = await puppeteer.launch({
+  const launchScreenshotBrowser = async (proxyCfg) => {
+    const args = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--window-size=1280,900',
+      '--disable-web-security',
+      '--disable-features=IsolateOrigins,site-per-process',
+      '--disable-blink-features=AutomationControlled'
+    ];
+    if (proxyCfg) args.push(`--proxy-server=${proxyCfg.serverArg}`);
+    const b = await puppeteer.launch({
       headless: 'new',
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-        '--window-size=1280,900',
-        '--disable-web-security',
-        '--disable-features=IsolateOrigins,site-per-process',
-        '--disable-blink-features=AutomationControlled'
-      ]
+      args
     });
-
-    const page = await browser.newPage();
-    await page.evaluateOnNewDocument(() => {
+    const p = await b.newPage();
+    if (proxyCfg && proxyCfg.username && proxyCfg.password) {
+      await p.authenticate({ username: proxyCfg.username, password: proxyCfg.password });
+    }
+    await p.evaluateOnNewDocument(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => false });
     });
-    // Viewport 1280px agar layout desktop e-Katalog terbuka penuh (2 kolom: gambar kiri, info kanan)
-    await page.setViewport({ width: 1280, height: 850, deviceScaleFactor: 1.5 });
-    await page.setUserAgent(
+    await p.setViewport({ width: 1280, height: 850, deviceScaleFactor: 1.5 });
+    await p.setUserAgent(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     );
+    return { browser: b, page: p };
+  };
 
-    console.log(`[Screenshot] Membuka URL (${isDetailUrl ? 'Detail Produk' : 'Pencarian'}): ${url}`);
+  let browser, page;
+  try {
+    ({ browser, page } = await launchScreenshotBrowser(parsedProxy));
+
+    console.log(`[Screenshot] Membuka URL (${isDetailUrl ? 'Detail Produk' : 'Pencarian'}): ${url}${parsedProxy ? ` (via proxy ${parsedProxy.raw})` : ''}`);
     let navSuccess = false;
+    const navigateAndWait = async (targetPage, timeoutMs) => {
+      await targetPage.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+      // Tunggu konten harga/produk ter-render (maks 5 detik) tanpa menunggu networkidle2 yang sering hang
+      await targetPage.waitForFunction(
+        () => document.body && document.body.innerText && document.body.innerText.includes('Rp'),
+        { timeout: 5000 }
+      ).catch(() => {});
+      await randomDelay(800, 1200);
+    };
+
     try {
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 35000 });
+      await navigateAndWait(page, parsedProxy ? 9000 : 18000);
       navSuccess = true;
-      await randomDelay(2000, 3500);
     } catch (navErr) {
-      console.warn(`[Screenshot] Navigation warning for ${url}: ${navErr.message}. Trying domcontentloaded fallback...`);
+      console.warn(`[Screenshot] Navigation warning for ${url}: ${navErr.message}`);
+    }
+
+    // Jika gagal lewat proxy (proxy lambat/mati/SOCKS4 tidak tembus), otomatis coba ulang tanpa proxy
+    if (!navSuccess && parsedProxy) {
+      console.warn(`[Screenshot] Proxy ${parsedProxy.raw} gagal memuat halaman. Mencoba ulang koneksi langsung tanpa proxy...`);
+      try { await browser.close(); } catch {}
+      ({ browser, page } = await launchScreenshotBrowser(null));
       try {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        await navigateAndWait(page, 18000);
         navSuccess = true;
-        await randomDelay(2000, 3000);
       } catch (err2) {
-        console.warn(`[Screenshot] Fallback navigation warning: ${err2.message}`);
+        console.warn(`[Screenshot] Direct fallback warning: ${err2.message}`);
       }
     }
 
@@ -1766,6 +1915,9 @@ app.post('/api/survey/screenshot', async (req, res) => {
 
     res.json({ success: true, img: `/screenshots/manual_${jobId}.png` });
   } catch (err) {
+    if (browser) {
+      try { await browser.close(); } catch {}
+    }
     console.error('Manual screenshot error:', err);
     res.status(500).json({ success: false, error: err.message });
   }
@@ -1930,14 +2082,20 @@ app.post('/api/survey/cancel/:id', async (req, res) => {
   res.json({ success: true, message: `Job ${jobId} cancellation requested` });
 });
 
-async function runSurveyTask(data, updateProgress) {
+async function runSurveyTask(data, updateProgress, setJobMeta = () => {}) {
   const job = { data, updateProgress, id: 'in-memory' };
   const items = job.data.items;
   console.log(`\n========================================`);
   console.log(`🚀 [Worker] Memulai job ${job.id} untuk ${items.length} item`);
   console.log(`========================================`);
 
-  const proxyUrl = job.data.proxy || null; // Ambil proxy dari payload jika ada
+  const proxyUrl = job.data.proxy || readProxyConfig().activeProxy || null;
+
+  // Resolusi IP keluar aktual secara paralel/awal agar UI bisa menampilkan IP yang dipakai
+  resolveOutgoingIp(proxyUrl).then((ip) => {
+    setJobMeta({ activeIp: ip, proxyUsed: proxyUrl });
+    console.log(`[Worker] IP keluar aktif: ${ip} (${proxyUrl ? `via proxy ${proxyUrl}` : 'langsung tanpa proxy'})`);
+  }).catch(() => {});
 
   let context;
   try {
@@ -1977,6 +2135,58 @@ async function runSurveyTask(data, updateProgress) {
   }
 }
 
+app.get('/api/survey/proxy-config', (req, res) => {
+  res.json(readProxyConfig());
+});
+
+app.post('/api/survey/proxy-config', (req, res) => {
+  const { activeProxy, verifiedProxies } = req.body || {};
+  const saved = writeProxyConfig({ activeProxy, verifiedProxies });
+  res.json({ success: true, ...saved });
+});
+
+app.get('/api/survey/fetch-proxies', async (req, res) => {
+  const country = (req.query.country || 'ID').toUpperCase();
+  const candidates = new Map();
+  const addCandidate = (proto, hostPort) => {
+    const clean = (hostPort || '').trim();
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}$/.test(clean)) return;
+    const formatted = proto === 'http' ? clean : `${proto}://${clean}`;
+    if (!candidates.has(formatted)) candidates.set(formatted, formatted);
+  };
+
+  const fetchSafe = async (url) => {
+    try {
+      const r = await axios.get(url, { timeout: 8000 });
+      return r.data;
+    } catch { return null; }
+  };
+
+  const tasks = [
+    ...['http', 'socks4', 'socks5'].map(async (proto) => {
+      const txt = await fetchSafe(`https://api.proxyscrape.com/v2/?request=displayproxies&protocol=${proto}&timeout=10000&country=${country}`);
+      if (typeof txt === 'string') txt.split(/\r?\n/).forEach(l => addCandidate(proto, l));
+    }),
+    (async () => {
+      const geo = await fetchSafe(`https://proxylist.geonode.com/api/proxy-list?limit=100&page=1&sort_by=lastChecked&sort_type=desc&country=${country}`);
+      if (geo && Array.isArray(geo.data)) {
+        geo.data.forEach(p => {
+          const proto = (p.protocols && p.protocols[0]) ? p.protocols[0].toLowerCase() : 'http';
+          addCandidate(proto === 'https' ? 'http' : proto, `${p.ip}:${p.port}`);
+        });
+      }
+    })(),
+    ...['http', 'https', 'socks5'].map(async (proto) => {
+      const txt = await fetchSafe(`https://www.proxy-list.download/api/v1/get?type=${proto}&country=${country}`);
+      if (typeof txt === 'string') txt.split(/\r?\n/).forEach(l => addCandidate(proto === 'https' ? 'http' : proto, l));
+    })
+  ];
+
+  await Promise.all(tasks);
+  const proxies = Array.from(candidates.values());
+  res.json({ country, count: proxies.length, proxies });
+});
+
 app.post('/api/survey/test-proxies', async (req, res) => {
   const { proxies } = req.body;
   if (!proxies || !Array.isArray(proxies)) {
@@ -2000,28 +2210,19 @@ app.post('/api/survey/test-proxies', async (req, res) => {
   };
 
   const testProxy = async (proxyStr) => {
-    const cleanProxy = proxyStr.trim();
-    if (!cleanProxy) return null;
+    const parsed = parseProxyString(proxyStr);
+    if (!parsed) return null;
 
-    const parts = cleanProxy.split(':');
-    const ip = parts[0];
-    const port = parts[1] || '80';
-    const user = parts[2] || '';
-    const pass = parts[3] || '';
-
-    let proxyUrl = `http://${ip}:${port}`;
-    if (user && pass) {
-      proxyUrl = `http://${user}:${pass}@${ip}:${port}`;
-    }
+    const { raw: cleanProxy, host: ip, port, isSocks, agentUrl } = parsed;
 
     let agentHttp, agentHttps;
     try {
-      if (cleanProxy.startsWith('socks')) {
-        agentHttp = new SocksProxyAgent(cleanProxy);
-        agentHttps = new SocksProxyAgent(cleanProxy);
+      if (isSocks) {
+        agentHttp = new SocksProxyAgent(agentUrl);
+        agentHttps = new SocksProxyAgent(agentUrl);
       } else {
-        agentHttp = new HttpProxyAgent(proxyUrl);
-        agentHttps = new HttpsProxyAgent(proxyUrl);
+        agentHttp = new HttpProxyAgent(agentUrl);
+        agentHttps = new HttpsProxyAgent(agentUrl);
       }
     } catch (e) {
       return { proxy: cleanProxy, ip, port, status: 'invalid', level: '-', speed: '-', country: '--', https: false, inaproc: false, latency: 0 };
@@ -2033,41 +2234,42 @@ app.post('/api/survey/test-proxies', async (req, res) => {
       'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
     };
 
-    let ekatalogStatus = 'dead';
+    let katalogStatus = 'dead';
     let latency = 9999;
     let httpsOk = false;
+    let inaprocStatus = false;
 
     const start = Date.now();
     try {
-      const resp = await axios.get('https://e-katalog.lkpp.go.id/', {
+      const resp = await axios.get('https://katalog.inaproc.id/', {
         httpsAgent: agentHttps, httpAgent: agentHttp,
-        timeout: 5000, headers: reqHeaders, validateStatus: () => true,
+        timeout: 8000, headers: reqHeaders, validateStatus: () => true,
       });
       latency = Date.now() - start;
-      if (resp.status === 200) { ekatalogStatus = 'alive'; httpsOk = true; }
-      else if (resp.status === 403) { ekatalogStatus = 'blocked_waf'; }
-      else { ekatalogStatus = 'dead'; }
+      if (resp.status >= 200 && resp.status < 400) {
+        katalogStatus = 'alive';
+        httpsOk = true;
+        inaprocStatus = true;
+      } else if (resp.status === 403 || resp.status === 429) {
+        katalogStatus = 'blocked_waf';
+      } else {
+        katalogStatus = 'dead';
+      }
     } catch (err) {
       latency = Date.now() - start;
-      if (err.response && err.response.status === 403) ekatalogStatus = 'blocked_waf';
-      else ekatalogStatus = 'dead';
+      if (err.response && (err.response.status === 403 || err.response.status === 429)) {
+        katalogStatus = 'blocked_waf';
+      } else {
+        katalogStatus = 'dead';
+      }
     }
-
-    let inaprocStatus = false;
-    try {
-      const iResp = await axios.get('https://inaproc.lkpp.go.id/', {
-        httpsAgent: agentHttps, httpAgent: agentHttp,
-        timeout: 5000, headers: reqHeaders, validateStatus: () => true,
-      });
-      inaprocStatus = (iResp.status === 200 || iResp.status === 302);
-    } catch (e) { inaprocStatus = false; }
 
     const country = '--'; // Country lookup dinonaktifkan untuk mengurangi waktu
 
-    const level = ekatalogStatus === 'alive' ? 'Anonymous' : (ekatalogStatus === 'blocked_waf' ? 'Detected' : '-');
+    const level = katalogStatus === 'alive' ? 'Anonymous' : (katalogStatus === 'blocked_waf' ? 'Detected' : '-');
     return {
       proxy: cleanProxy, ip, port,
-      status: ekatalogStatus,
+      status: katalogStatus,
       level,
       speed: latency < 9999 ? categorizeSpeed(latency) : '-',
       country, https: httpsOk, inaproc: inaprocStatus,

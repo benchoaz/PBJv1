@@ -168,8 +168,15 @@ export function detectProcurementCategory(pack, templateId = '', dppSpecs = {}) 
   const tpl = (templateId || '').toUpperCase();
   const jenisMaint = dppSpecs?.jenisPemeliharaan || 'kendaraan';
 
-  // 0. JIKA TEMPLATE EKSPLISIT DITENTUKAN, IKUTI TEMPLATE
-  if (tpl === 'TPL-006F') {
+  const isExplicitGoodsAtk =
+    (packName.includes('alat/bahan') || packName.includes('bahan cetak') || packName.includes('cetakan') || packName.includes('penggandaan') || packName.includes('atk')) &&
+    !packName.includes('pemeliharaan') &&
+    !packName.includes('servis') &&
+    !packName.includes('service') &&
+    !packName.includes('perawatan');
+
+  // 0. JIKA TEMPLATE EKSPLISIT DITENTUKAN, IKUTI TEMPLATE (kecuali paket jelas barang ATK/cetak & bukan pemeliharaan)
+  if (tpl === 'TPL-006F' && !isExplicitGoodsAtk) {
     if (jenisMaint === 'gedung' || packName.includes('gedung') || packName.includes('bangunan') || packName.includes('kantor')) {
       return PROCUREMENT_CATEGORIES.MAINTENANCE_GEDUNG;
     }

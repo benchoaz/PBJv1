@@ -6,7 +6,7 @@ import InaprocTaxHelper from '../common/InaprocTaxHelper';
 import { dialog } from '../../utils/dialog';
 import { getTimeConfigForPackage, getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
 import { formatTitleCase } from '../../config/maintenanceConfig';
-import { calculateItemTax, detectItemPpnFallback, validateItemPpnWithAI } from '../../utils/ppnDetector';
+import { calculateItemTax, calculateLineTotalInaproc, calculatePpn11, detectItemPpnFallback, validateItemPpnWithAI } from '../../utils/ppnDetector';
 
 const getDynamicProductLink = (vendorName, keyword) => {
   if (!vendorName) return '';
@@ -126,6 +126,27 @@ export default function Step3RincianHPS() {
       uraianRekening: matchedAcc?.name,
       vendor: item?.vendor,
     });
+  };
+
+  // Hitung Total Kesepakatan per baris sesuai formula portal INAPROC e-Katalog
+  const getItemNegoSummary = (item) => {
+    const unitHpsPrice = hpsPrices[item.name] !== undefined ? hpsPrices[item.name] : item.price;
+    const qtyNum = item.qty === '' ? 0 : (item.qty || 0);
+    const unitNegoPrice = negotiatedPrices[item.name] !== undefined ? negotiatedPrices[item.name] : unitHpsPrice;
+    const hasBeforeTax = negotiatedBeforeTaxPrices && negotiatedBeforeTaxPrices[item.name] !== undefined;
+
+    if (hasBeforeTax) {
+      const isExempt = isItemPpnExempt(item.name);
+      const calc = calculateLineTotalInaproc(negotiatedBeforeTaxPrices[item.name], qtyNum, isExempt);
+      return { ...calc, isInaprocTotal: !isExempt && qtyNum > 1 };
+    }
+
+    return {
+      subtotalDpp: qtyNum * unitNegoPrice,
+      totalPpn: 0,
+      grandTotal: qtyNum * unitNegoPrice,
+      isInaprocTotal: false,
+    };
   };
 
   // Initial detection for new items if not already set (runs locally with zero lag)
@@ -271,7 +292,7 @@ export default function Step3RincianHPS() {
       if (vendorDpp > 0 && dpp >= vendorDpp && type === 'max') {
         dpp = Math.max(0, vendorDpp - 1);
       }
-      ppn = Math.round((11 / 12) * dpp * 0.12);
+      ppn = calculatePpn11(dpp);
       total = dpp + ppn;
     }
 
@@ -305,7 +326,7 @@ export default function Step3RincianHPS() {
         if (vendorDpp > 0 && dpp >= vendorDpp) {
           dpp = Math.max(0, vendorDpp - 1);
         }
-        const ppn = Math.round((11 / 12) * dpp * 0.12);
+        const ppn = calculatePpn11(dpp);
         const total = dpp + ppn;
 
         newBeforeTax[item.name] = dpp;
@@ -362,6 +383,8 @@ export default function Step3RincianHPS() {
   const [isSurveying, setIsSurveying] = useState(false);
   const [surveyProgress, setSurveyProgress] = useState('');
   const [surveyProgressPercent, setSurveyProgressPercent] = useState(0);
+  const [activeSurveyIp, setActiveSurveyIp] = useState(null);
+  const [activeSurveyProxy, setActiveSurveyProxy] = useState(null);
   const [vendorLocationMap, setVendorLocationMap] = useState({});
   const [rakAccounts, setRakAccounts] = useState([]);
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1); // 1-12
@@ -790,6 +813,41 @@ export default function Step3RincianHPS() {
     })
   }
 
+  // Resolver key dpaRincian yang IDENTIK dengan urutan prioritas getPackageItems() di PPKContext
+  const resolveRincianKeyForPack = (pack) => {
+    if (!dpaRincian || typeof dpaRincian !== 'object') return null;
+    const cleanCode = (str) => (str || '').toString().replace(/[^0-9]/g, '');
+    if (pack) {
+      const targetKeys = [
+        pack.linkedRekening,
+        pack.mak,
+        pack.noSirup ? `nosirup_${pack.noSirup}` : null,
+        getMatchingDpaAccount(pack)?.account,
+      ].filter(Boolean);
+
+      for (const tKey of targetKeys) {
+        if (Array.isArray(dpaRincian[tKey]) && dpaRincian[tKey].length > 0) {
+          return tKey;
+        }
+      }
+
+      const targetClean = cleanCode(pack.linkedRekening || pack.mak || pack.noSirup);
+      if (targetClean) {
+        for (const rKey of Object.keys(dpaRincian)) {
+          const rKeyClean = cleanCode(rKey);
+          if (rKeyClean && (targetClean.includes(rKeyClean) || rKeyClean.includes(targetClean))) {
+            if (Array.isArray(dpaRincian[rKey]) && dpaRincian[rKey].length > 0) {
+              return rKey;
+            }
+          }
+        }
+      }
+    }
+    // Fallback jika hanya ada 1 key non-kosong di dpaRincian
+    const nonEmptyKeys = Object.keys(dpaRincian).filter(k => Array.isArray(dpaRincian[k]) && dpaRincian[k].length > 0);
+    return nonEmptyKeys.length > 0 ? nonEmptyKeys[0] : null;
+  };
+
   /**
    * getPackageItems — ambil rincian item dari DPA Ground Truth (hasil parser + koreksi PPK).
    * Prioritas: (1) dpaRincian[kode_rekening cocok], (2) dpaRincian['manual_nosirup_xxx'],
@@ -815,15 +873,35 @@ export default function Step3RincianHPS() {
   const getAnggaranTersedia = () => {
     if (!selectedPack || rakAccounts.length === 0) return selectedPack?.pagu || 0;
     const matchedAcc = getMatchingDpaAccount(selectedPack);
-    const kodeRekening = matchedAcc?.account;
+    const kodeRekening = matchedAcc?.account || selectedPack?.mak;
     if (!kodeRekening) return selectedPack?.pagu || 0;
-    
-    const targetSub = (packageMetadata?.sub_kegiatan || '').trim().toLowerCase();
-    const rakAcc = rakAccounts.find(acc => {
-      if (acc.kode_rekening !== kodeRekening) return false;
-      const accSub = (acc.sub_kegiatan || '').toLowerCase();
-      return accSub.includes(targetSub) || targetSub.includes(accSub);
-    });
+
+    const candidates = rakAccounts.filter(acc => acc.kode_rekening === kodeRekening);
+    if (candidates.length === 0) return selectedPack?.pagu || 0;
+
+    const targetSub = (packageMetadata?.sub_kegiatan || selectedPack?.subKegiatan || '').trim().toLowerCase();
+    const packNameLower = (selectedPack?.packName || '').toLowerCase();
+    const packPagu = selectedPack?.pagu || 0;
+
+    const scoreCandidate = (acc) => {
+      let score = 0;
+      const accSub = (acc.sub_kegiatan || '').trim().toLowerCase();
+      if (accSub && targetSub && (accSub.includes(targetSub) || targetSub.includes(accSub))) {
+        score += 100;
+      }
+      if (accSub && packNameLower.includes(accSub)) {
+        score += 80;
+      }
+      if (packPagu > 0 && Math.abs((acc.anggaran_tahun || 0) - packPagu) < 1000) {
+        score += 50;
+      }
+      const hasAnyRak = ['bulan_jan','bulan_feb','bulan_mar','bulan_apr','bulan_mei','bulan_jun','bulan_jul','bulan_ags','bulan_sep','bulan_okt','bulan_nov','bulan_des']
+        .some(m => (acc[m] || 0) > 0);
+      if (hasAnyRak) score += 10;
+      return score;
+    };
+
+    const rakAcc = [...candidates].sort((a, b) => scoreCandidate(b) - scoreCandidate(a))[0];
     if (!rakAcc) return selectedPack?.pagu || 0;
 
     const months = ['bulan_jan','bulan_feb','bulan_mar','bulan_apr','bulan_mei','bulan_jun','bulan_jul','bulan_ags','bulan_sep','bulan_okt','bulan_nov','bulan_des'];
@@ -835,7 +913,7 @@ export default function Step3RincianHPS() {
   };
 
   const anggaranTersedia = getAnggaranTersedia();
-  const isOverBudget = !isHpsExemptSelected && anggaranTersedia > 0 && parseInt(hpsValue || 0) > anggaranTersedia;
+  const isOverBudget = !isHpsExemptSelected && (anggaranTersedia <= 0 || parseInt(hpsValue || 0) > anggaranTersedia);
   const cancelSurvey = () => setIsSurveying(false);
 
   const fetchGeminiKeyHelper = async () => {
@@ -942,6 +1020,8 @@ export default function Step3RincianHPS() {
       const runRes = await response.json();
       if (!runRes.jobId) throw new Error('Tidak mendapatkan Job ID dari server');
       setCancelJobId(runRes.jobId);
+      setActiveSurveyIp(null);
+      setActiveSurveyProxy(runRes.proxyUsed || userProxy || null);
 
       setSurveyProgress(`Mengantre di Worker (Job ID: ${runRes.jobId})...`);
 
@@ -957,6 +1037,8 @@ export default function Step3RincianHPS() {
           if (!statusRes.ok) throw new Error('Status response not OK');
           const statusData = await statusRes.json();
           failCount = 0; // reset on success
+          if (statusData.activeIp) setActiveSurveyIp(statusData.activeIp);
+          if (statusData.proxyUsed !== undefined) setActiveSurveyProxy(statusData.proxyUsed);
 
           if (statusData.isCanceled || statusData.status === 'completed') {
             results = statusData.results || [];
@@ -1465,9 +1547,8 @@ export default function Step3RincianHPS() {
     if (!window.confirm(`Hapus item "${item.name}" dari rincian paket pengadaan ini? Data survei dan bukti tangkapan layar untuk barang ini juga akan dibersihkan.`)) {
       return;
     }
-    const matchedAcc = getMatchingDpaAccount(selectedPack);
-    const kodeRekening = matchedAcc?.account || `nosirup_${selectedPack?.noSirup}`;
-    if (kodeRekening && dpaRincian[kodeRekening]) {
+    const kodeRekening = resolveRincianKeyForPack(selectedPack);
+    if (kodeRekening && Array.isArray(dpaRincian[kodeRekening])) {
       const newRincian = { ...dpaRincian };
       const newArr = [...newRincian[kodeRekening]];
       newArr.splice(idx, 1);
@@ -1586,6 +1667,7 @@ export default function Step3RincianHPS() {
 
     try {
       const geminiKey = await fetchGeminiKeyHelper();
+      const userProxy = localStorage.getItem('pbj_scraper_proxy') || null;
       const response = await fetch('/api/survey/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1595,7 +1677,8 @@ export default function Step3RincianHPS() {
            geminiKey: geminiKey,
            locations: searchLocations.split(',').map(s => s.trim()).filter(Boolean),
            ignorePriceLimit: ignorePriceLimit,
-           autoComparator: autoComparator
+           autoComparator: autoComparator,
+           proxy: userProxy
         })
       });
 
@@ -1606,6 +1689,8 @@ export default function Step3RincianHPS() {
       const runRes = await response.json();
       if (!runRes.jobId) throw new Error('Tidak mendapatkan Job ID dari server');
       setCancelJobId(runRes.jobId);
+      setActiveSurveyIp(null);
+      setActiveSurveyProxy(runRes.proxyUsed || userProxy || null);
 
       setSurveyProgress(`Mengantre di Worker (Job ID: ${runRes.jobId})...`);
 
@@ -1621,6 +1706,8 @@ export default function Step3RincianHPS() {
           if (!statusRes.ok) throw new Error('Status response not OK');
           const statusData = await statusRes.json();
           failCount = 0; // reset on success
+          if (statusData.activeIp) setActiveSurveyIp(statusData.activeIp);
+          if (statusData.proxyUsed !== undefined) setActiveSurveyProxy(statusData.proxyUsed);
 
           if (statusData.status === 'completed') {
             results = statusData.results;
@@ -1799,9 +1886,10 @@ export default function Step3RincianHPS() {
             )}
 
             {selectedPack && (() => {
+              const methodLower = (selectedPack.method || '').toLowerCase();
               const isPaguExempt = selectedPack.pagu <= 10000000;
-              const isEPurchasing = selectedPack.method && (selectedPack.method || '').toLowerCase().includes('e-purchasing');
-              const isDirectProcurement = selectedPack.method && (selectedPack.method || '').toLowerCase().includes('pengadaan langsung');
+              const isEPurchasing = methodLower.includes('e-purchasing') && selectedPack.pagu <= 100000000;
+              const isDirectProcurement = methodLower.includes('pengadaan langsung') && selectedPack.pagu <= 10000000;
               const isExempt = isPaguExempt || isEPurchasing || isDirectProcurement;
 
               if (!isExempt) return null;
@@ -1809,7 +1897,7 @@ export default function Step3RincianHPS() {
               return (
                 <div className="mb-6 bg-slate-50 border border-slate-200 rounded-xl p-5 text-xs text-slate-700 space-y-3">
                   <div className="flex items-center gap-2 text-[10px] font-semibold text-slate-500 uppercase tracking-widest">
-                    Informasi Pengecualian HPS — Perpres 12/2021
+                    Informasi Pengecualian HPS — Perpres 46/2025 (Pasal 26 ayat 7)
                   </div>
                   <p className="leading-relaxed text-slate-600">
                     Dokumen HPS <strong className="text-slate-800">tidak wajib disusun</strong> untuk paket ini karena memenuhi kriteria pengecualian berikut:
@@ -1817,8 +1905,8 @@ export default function Step3RincianHPS() {
                   <ul className="space-y-2 pl-0">
                     {[
                       { met: isPaguExempt, label: `Nilai pagu ≤ Rp10 Juta (Pagu: Rp ${selectedPack.pagu?.toLocaleString()})` },
-                      { met: isEPurchasing, label: `Metode E-Purchasing / Katalog Elektronik (${selectedPack.method})` },
-                      { met: isDirectProcurement, label: 'Metode Pengadaan Langsung (bukti pembelian/nota)' }
+                      { met: isEPurchasing, label: `Metode E-Purchasing / Katalog Elektronik ≤ Rp100 Juta (${selectedPack.method})` },
+                      { met: isDirectProcurement, label: 'Metode Pengadaan Langsung dengan bukti pembelian/nota (≤ Rp10 Juta)' }
                     ].map(({ met, label }, i) => (
                       <li key={i} className="flex items-center gap-2">
                         <span className={`w-2 h-2 rounded-full shrink-0 ${met ? 'bg-emerald-500' : 'bg-slate-300'}`}></span>
@@ -1893,6 +1981,20 @@ export default function Step3RincianHPS() {
                         >
                           <div className="absolute inset-0 bg-white/30 animate-pulse"></div>
                         </div>
+                      </div>
+                      <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-700 bg-emerald-100/70 border border-emerald-200 rounded-lg px-2.5 py-1 w-fit">
+                        <span>🌐</span>
+                        <span>
+                          Survey menggunakan IP:{' '}
+                          <code className="font-mono font-bold text-emerald-900">
+                            {activeSurveyIp || 'Memeriksa IP...'}
+                          </code>
+                          {activeSurveyProxy ? (
+                            <span className="text-emerald-700"> (via Proxy <code className="font-mono">{activeSurveyProxy}</code>)</span>
+                          ) : (
+                            <span className="text-slate-500"> (Koneksi Langsung / Tanpa Proxy)</span>
+                          )}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -2070,7 +2172,8 @@ export default function Step3RincianHPS() {
                         return sum + (qty * price)
                       }, 0)
                       const totalPagu = selectedPack?.pagu || 0;
-                      const exceeds = totalHps > anggaranTersedia;
+                      const isZeroKas = anggaranTersedia <= 0;
+                      const exceeds = isZeroKas || totalHps > anggaranTersedia;
                       return (
                         <div className="text-right flex flex-col items-end gap-1.5">
                           <span className={`text-[10px] font-bold px-3 py-1.5 rounded-xl border flex items-center gap-1.5 ${exceeds
@@ -2080,7 +2183,7 @@ export default function Step3RincianHPS() {
                             {exceeds ? (
                               <>
                                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-rose-600"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                                Melebihi Kas Tersedia Bulan Ini
+                                {isZeroKas ? 'Kas RAK Triwulan Rp 0 (Belum Tersedia)' : 'Melebihi Kas Tersedia Triwulan Ini'}
                               </>
                             ) : (
                               <>
@@ -2090,7 +2193,7 @@ export default function Step3RincianHPS() {
                             )}
                           </span>
                           <div className="text-[10px] text-slate-500 flex flex-col items-end gap-0.5 mt-0.5">
-                            <span>Anggaran Tersedia: <b>Rp {anggaranTersedia.toLocaleString()}</b></span>
+                            <span>Kas Tersedia (RAK): <b>Rp {anggaranTersedia.toLocaleString()}</b></span>
                             <span className="opacity-70">Pagu Tahunan: Rp {totalPagu.toLocaleString()}</span>
                           </div>
                         </div>
@@ -2172,7 +2275,8 @@ export default function Step3RincianHPS() {
                             const qtyNum = item.qty === '' ? 0 : (item.qty || 0);
                             const totalHpsItem = qtyNum * unitHpsPrice;
                             const unitNegoPrice = negotiatedPrices[item.name] !== undefined ? negotiatedPrices[item.name] : unitHpsPrice;
-                            const totalNegoItem = qtyNum * unitNegoPrice;
+                            const negoSummary = getItemNegoSummary(item);
+                            const totalNegoItem = negoSummary.grandTotal;
                             const isOverbudget = totalHpsItem > (qtyNum * item.price);
                             const isNegoSaving = unitNegoPrice < unitHpsPrice;
                             const isNegoOverHps = unitNegoPrice > unitHpsPrice;
@@ -2224,9 +2328,8 @@ export default function Step3RincianHPS() {
                                       <textarea
                                         value={item.spesifikasi || ''}
                                         onChange={(e) => {
-                                          const matchedAcc = getMatchingDpaAccount(selectedPack);
-                                          const kodeRekening = matchedAcc?.account || `nosirup_${selectedPack?.noSirup}`;
-                                          if (kodeRekening && dpaRincian[kodeRekening]) {
+                                          const kodeRekening = resolveRincianKeyForPack(selectedPack);
+                                          if (kodeRekening && Array.isArray(dpaRincian[kodeRekening])) {
                                             const newRincian = { ...dpaRincian };
                                             const newArr = [...newRincian[kodeRekening]];
                                             newArr[idx] = { ...newArr[idx], spesifikasi: e.target.value };
@@ -2389,10 +2492,9 @@ export default function Step3RincianHPS() {
                                     value={item.qty === undefined ? '' : item.qty}
                                     onChange={(e) => {
                                       const val = e.target.value;
-                                      const newQty = val === '' ? '' : Math.max(0, parseInt(val) || 0);
-                                      const matchedAcc = getMatchingDpaAccount(selectedPack);
-                                      const kodeRekening = matchedAcc?.account || `nosirup_${selectedPack?.noSirup}`;
-                                      if (kodeRekening && dpaRincian[kodeRekening]) {
+                                      const newQty = val === '' ? '' : Math.max(0, parseInt(val, 10) || 0);
+                                      const kodeRekening = resolveRincianKeyForPack(selectedPack);
+                                      if (kodeRekening && Array.isArray(dpaRincian[kodeRekening])) {
                                         const newRincian = { ...dpaRincian };
                                         const newArr = [...newRincian[kodeRekening]];
                                         newArr[idx] = { ...newArr[idx], volume: newQty };
@@ -2494,7 +2596,7 @@ export default function Step3RincianHPS() {
                                     const beforeTaxPrice = (negotiatedBeforeTaxPrices && negotiatedBeforeTaxPrices[item.name] !== undefined)
                                       ? negotiatedBeforeTaxPrices[item.name]
                                       : (isExempt ? unitNegoPrice : Math.floor(unitNegoPrice / 1.11));
-                                    const ppnVal = isExempt ? 0 : Math.round((11 / 12) * beforeTaxPrice * 0.12);
+                                    const ppnVal = isExempt ? 0 : calculatePpn11(beforeTaxPrice);
                                     const isCopied = copiedDppKey === item.name;
 
                                     return (
@@ -2509,7 +2611,7 @@ export default function Step3RincianHPS() {
                                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-2xs'
                                                 : 'bg-orange-50 text-orange-800 border-orange-300 hover:bg-orange-100'
                                             }`}
-                                            title={ppnDetails?.dasarHukum || (isExempt ? 'Bebas PPN (Objek PBJT Daerah 0%) — klik untuk ubah ke PPN 12%' : 'Golongan PPN 12% (BKP Umum) — klik untuk ubah ke Bebas PPN')}
+                                            title={ppnDetails?.dasarHukum || (isExempt ? 'Bebas PPN (Objek PBJT Daerah 0%) — klik untuk ubah ke PPN 12%' : 'Golongan PPN 12% (DPP Nilai Lain 11/12 × 12% = 11% Efektif — PMK 131/2024) — klik untuk ubah ke Bebas PPN')}
                                           >
                                             {isExempt ? (
                                               <>
@@ -2519,7 +2621,7 @@ export default function Step3RincianHPS() {
                                             ) : (
                                               <>
                                                 <span className="w-1.5 h-1.5 rounded-full bg-orange-500"></span>
-                                                <span>Golongan PPN 12%</span>
+                                                <span>Golongan PPN 12% (11% Efektif)</span>
                                               </>
                                             )}
                                           </button>
@@ -2560,7 +2662,7 @@ export default function Step3RincianHPS() {
                                               value={beforeTaxPrice}
                                               onChange={(e) => {
                                                 const newDpp = Math.max(0, parseFloat(e.target.value) || 0);
-                                                const newPpn = isExempt ? 0 : Math.round((11 / 12) * newDpp * 0.12);
+                                                const newPpn = isExempt ? 0 : calculatePpn11(newDpp);
                                                 const newTotal = newDpp + newPpn;
                                                 setNegotiatedBeforeTaxPrices(prev => ({ ...prev, [item.name]: newDpp }));
                                                 setNegotiatedPrices(prev => ({ ...prev, [item.name]: newTotal }));
@@ -2656,6 +2758,11 @@ export default function Step3RincianHPS() {
                                   <div className="flex md:block items-center justify-between mt-2 md:mt-0 pt-2 md:pt-0 border-t border-dashed border-slate-200 md:border-0">
                                     <span className="md:hidden text-[9px] font-bold text-slate-400 uppercase tracking-wider font-sans">Total Kesepakatan:</span>
                                     <span className="text-sm md:text-xs">Rp&nbsp;{totalNegoItem.toLocaleString()}</span>
+                                    {negoSummary.isInaprocTotal && (
+                                      <div className="text-[8px] font-sans font-normal text-slate-400 mt-0.5 leading-tight" title="PPN dihitung dari Subtotal DPP (Harga Produk × Qty) lalu dibulatkan di akhir, sesuai portal INAPROC">
+                                        DPP {negoSummary.subtotalDpp.toLocaleString('id-ID')} + PPN {negoSummary.totalPpn.toLocaleString('id-ID')}
+                                      </div>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -3130,22 +3237,66 @@ export default function Step3RincianHPS() {
                       return sum + (qty * price);
                     }, 0);
                     const totalNego = items.reduce((sum, item) => {
-                      const hpsP = hpsPrices[item.name] !== undefined ? hpsPrices[item.name] : item.price;
-                      const negoP = negotiatedPrices[item.name] !== undefined ? negotiatedPrices[item.name] : hpsP;
-                      const qty = item.qty === '' ? 0 : (item.qty || 0);
-                      return sum + (qty * negoP);
+                      return sum + getItemNegoSummary(item).grandTotal;
                     }, 0);
                     const totalPagu = selectedPack?.pagu || 0;
                     const totalSavings = totalHps - totalNego;
                     const savingPct = totalHps > 0 ? ((totalSavings / totalHps) * 100).toFixed(1) : 0;
+                    const isEPurchasingPkg = (selectedPack?.method || '').toLowerCase().includes('e-purchasing');
+                    const needsInaprocDiscount = isEPurchasingPkg && totalHps > 0 && totalNego >= totalHps;
+                    const isZeroKas = anggaranTersedia <= 0;
+                    const isOverKas = anggaranTersedia > 0 && totalNego > anggaranTersedia;
+
+                    const handleAutoNegoInaproc = () => {
+                      const nextBeforeTax = { ...(negotiatedBeforeTaxPrices || {}) };
+                      const nextNego = { ...(negotiatedPrices || {}) };
+                      items.forEach(item => {
+                        const unitTayang = hpsPrices[item.name] !== undefined ? hpsPrices[item.name] : (item.price || 0);
+                        const isExempt = isItemPpnExempt(item.name);
+                        if (isExempt) {
+                          const targetNego = Math.max(0, Math.floor(unitTayang) - 1);
+                          nextBeforeTax[item.name] = targetNego;
+                          nextNego[item.name] = targetNego;
+                        } else {
+                          const tax = calculateItemTax(unitTayang, false);
+                          const targetDpp = Math.max(0, (tax.dpp || 0) - 1);
+                          const targetPpn = calculatePpn11(targetDpp);
+                          nextBeforeTax[item.name] = targetDpp;
+                          nextNego[item.name] = targetDpp + targetPpn;
+                        }
+                      });
+                      setNegotiatedBeforeTaxPrices(nextBeforeTax);
+                      setNegotiatedPrices(nextNego);
+                      setIsSigned(false);
+                    };
+
+                    const handleApproveHpsNego = async () => {
+                      if (isZeroKas || isOverKas) {
+                        const msg = isZeroKas
+                          ? 'Kas Tersedia (RAK Triwulan Berjalan) saat ini Rp 0. Pengadaan tetap tidak dapat dicairkan tanpa RAK/SPD yang mencukupi.\n\nTetap lanjutkan persetujuan?'
+                          : `Total Negosiasi (Rp ${totalNego.toLocaleString('id-ID')}) melebihi Kas Tersedia RAK (Rp ${anggaranTersedia.toLocaleString('id-ID')}).\n\nTetap lanjutkan persetujuan?`;
+                        const ok = await dialog.confirm(msg, 'Peringatan Ketersediaan Kas (RAK)');
+                        if (!ok) return;
+                      }
+                      setHpsValue(totalHps.toString());
+                      dialog.success(`Nilai ${isHpsExemptSelected ? 'Ref. Harga Tayang' : 'HPS Resmi'} telah disetujui:\n\nRp ${totalHps.toLocaleString('id-ID')}\n\nTotal Kesepakatan Negosiasi:\nRp ${totalNego.toLocaleString('id-ID')}${totalSavings > 0 ? `\n\n(Hemat: Rp ${totalSavings.toLocaleString('id-ID')} / ${savingPct}%)` : ''}`, 'HPS & Negosiasi Disetujui');
+                    };
 
                     return (
                       <div className="flex flex-col gap-3 pt-4 border-t border-slate-200 text-xs">
                         <div className="flex flex-col sm:flex-row gap-3 justify-between items-start sm:items-center">
                           <div className="text-slate-500 font-medium flex flex-wrap gap-2.5 items-center">
                             <span>Pagu Tahunan: <span className="font-bold font-mono text-slate-800 bg-slate-100 px-2 py-0.5 rounded">Rp&nbsp;{totalPagu.toLocaleString()}</span></span>
-                            <span>Kas Tersedia: <span className="font-bold font-mono text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">Rp&nbsp;{anggaranTersedia.toLocaleString()}</span></span>
-                            <span>HPS (Tayang): <span className="font-bold font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded">Rp&nbsp;{totalHps.toLocaleString()}</span></span>
+                            <span>
+                              Kas Tersedia (RAK):{' '}
+                              <span className={`font-bold font-mono px-2 py-0.5 rounded border ${isZeroKas || isOverKas ? 'text-rose-700 bg-rose-50 border-rose-200' : 'text-indigo-700 bg-indigo-50 border-indigo-100'}`}>
+                                Rp&nbsp;{anggaranTersedia.toLocaleString()}
+                              </span>
+                            </span>
+                            <span>
+                              {isHpsExemptSelected ? 'Ref. Harga Tayang:' : 'HPS PPK:'}{' '}
+                              <span className="font-bold font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded">Rp&nbsp;{totalHps.toLocaleString()}</span>
+                            </span>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto">
@@ -3158,12 +3309,20 @@ export default function Step3RincianHPS() {
                                 <span>🎉 Efisiensi: Rp {totalSavings.toLocaleString()} ({savingPct}%)</span>
                               </span>
                             )}
+                            {needsInaprocDiscount && (
+                              <button
+                                type="button"
+                                onClick={handleAutoNegoInaproc}
+                                className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold px-2.5 py-1.5 rounded-xl transition-all text-[10px] flex items-center gap-1 cursor-pointer"
+                                title="Portal INAPROC mewajibkan DPP Negosiasi lebih rendah dari DPP Awal Vendor. Klik untuk menurunkan Rp1 pada DPP tiap item."
+                              >
+                                <TrendingDown className="w-3.5 h-3.5 text-amber-600" />
+                                <span>Auto-Nego INAPROC (-Rp1 DPP)</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => {
-                                setHpsValue(totalHps.toString());
-                                dialog.success(`Nilai HPS Resmi telah disetujui:\n\nRp ${totalHps.toLocaleString('id-ID')}\n\nTotal Kesepakatan Negosiasi:\nRp ${totalNego.toLocaleString('id-ID')}${totalSavings > 0 ? `\n\n(Hemat: Rp ${totalSavings.toLocaleString('id-ID')} / ${savingPct}%)` : ''}`, 'HPS Disetujui');
-                              }}
+                              onClick={handleApproveHpsNego}
                               className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3 py-1.5 rounded-xl transition-all text-[11px] active:scale-95 flex items-center gap-1.5 shadow-sm"
                             >
                               <Check className="w-3.5 h-3.5" />
@@ -3171,6 +3330,26 @@ export default function Step3RincianHPS() {
                             </button>
                           </div>
                         </div>
+
+                        {(isZeroKas || isOverKas || needsInaprocDiscount) && (
+                          <div className="flex flex-wrap gap-2 text-[11px]">
+                            {isZeroKas && (
+                              <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg font-semibold">
+                                ⚠️ Kas Tersedia RAK Triwulan berjalan Rp 0 — pastikan RAK/SPD tersedia sebelum kontrak.
+                              </span>
+                            )}
+                            {isOverKas && (
+                              <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg font-semibold">
+                                ⚠️ Total Negosiasi melebihi Kas Tersedia RAK Triwulan berjalan.
+                              </span>
+                            )}
+                            {needsInaprocDiscount && (
+                              <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg font-semibold">
+                                💡 Total Negosiasi masih sama dengan Harga Tayang (0% efisiensi). Portal INAPROC umumnya mewajibkan DPP Negosiasi &lt; DPP Tayang.
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { getMethodBadgeInfo } from '../utils/methodBadge'
+import { calculateLineTotalInaproc } from '../utils/ppnDetector'
 
 const STATUS_CONFIG = {
   'Draft':                   { color: 'text-sky-700 bg-sky-50 border-sky-200',         dot: 'bg-sky-400',      label: 'Draft' },
@@ -13,6 +14,99 @@ const STATUS_CONFIG = {
 }
 
 const fmt = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID')
+
+/**
+ * Menghitung nilai HPS dan Harga Tawar (Negosiasi) untuk satu paket.
+ * Pengurang anggaran (budgetUsed) hanya dihitung jika harga tawar sudah disepakati.
+ */
+function getProjectFinancials(parsedData = {}) {
+  const hpsTotal = parseFloat(parsedData.hpsValue || 0) || 0;
+  const negMap = parsedData.negotiatedPrices || {};
+  const beforeTaxMap = parsedData.negotiatedBeforeTaxPrices || {};
+  const exemptMap = parsedData.ppnExemptItems || {};
+  const noSirup = parsedData?.selectedPack?.noSirup;
+
+  // Kumpulkan daftar rincian item dari dpaRincian (prioritaskan nosirup_<id> atau linkedRekening/mak)
+  const rincianList = [];
+  if (parsedData.dpaRincian) {
+    const preferredKey =
+      (parsedData?.selectedPack?.linkedRekening && parsedData.dpaRincian[parsedData.selectedPack.linkedRekening] ? parsedData.selectedPack.linkedRekening : null) ||
+      (parsedData?.selectedPack?.mak && parsedData.dpaRincian[parsedData.selectedPack.mak] ? parsedData.selectedPack.mak : null) ||
+      (noSirup && parsedData.dpaRincian[`nosirup_${noSirup}`] ? `nosirup_${noSirup}` : null);
+
+    if (preferredKey && Array.isArray(parsedData.dpaRincian[preferredKey])) {
+      rincianList.push(...parsedData.dpaRincian[preferredKey]);
+    } else {
+      Object.values(parsedData.dpaRincian).forEach((arr) => {
+        if (Array.isArray(arr)) rincianList.push(...arr);
+      });
+    }
+  }
+
+  const parseQtyVal = (val) => {
+    if (val === '' || val === null || val === undefined) return 0;
+    const n = parseFloat(val);
+    return isNaN(n) ? 0 : Math.max(0, n);
+  };
+
+  const findQtyForName = (itemName) => {
+    const target = (itemName || '').toLowerCase();
+    const match = rincianList.find((r) => {
+      const rName = (r.nama || r.name || '').toLowerCase();
+      return rName && (rName === target || target.includes(rName) || rName.includes(target));
+    });
+    if (!match) return rincianList.length === 0 ? 1 : 0;
+    if (match.qty !== undefined) return parseQtyVal(match.qty);
+    if (match.volume !== undefined) return parseQtyVal(match.volume);
+    return 0;
+  };
+
+  let negotiatedTotal = 0;
+  let hasNegotiated = false;
+
+  const activeItems =
+    Array.isArray(parsedData.items) && parsedData.items.length > 0
+      ? parsedData.items.map((it) => ({
+          name: it.name,
+          qty: it.qty !== undefined ? parseQtyVal(it.qty) : parseQtyVal(it.volume),
+          fallbackPrice: parseFloat(it.price || 0) || 0,
+        }))
+      : Array.isArray(parsedData?.surveyData?.products) && parsedData.surveyData.products.length > 0
+        ? parsedData.surveyData.products.map((p) => ({
+            name: p.name,
+            qty: findQtyForName(p.name),
+            fallbackPrice: parseFloat((parsedData.hpsPrices && parsedData.hpsPrices[p.name]) || p.price || 0) || 0,
+          }))
+        : [];
+
+  activeItems.forEach((it) => {
+    if (it.qty <= 0) return;
+
+    const hasBeforeTax = beforeTaxMap[it.name] !== undefined && beforeTaxMap[it.name] !== null;
+    if (hasBeforeTax) {
+      const ppnEntry = exemptMap[it.name];
+      const isExempt = typeof ppnEntry === 'object' ? Boolean(ppnEntry?.isExempt) : Boolean(ppnEntry);
+      hasNegotiated = true;
+      negotiatedTotal += calculateLineTotalInaproc(beforeTaxMap[it.name], it.qty, isExempt).grandTotal;
+      return;
+    }
+
+    const negPrice = parseFloat(negMap[it.name]);
+    if (!isNaN(negPrice) && negPrice > 0) {
+      hasNegotiated = true;
+      negotiatedTotal += it.qty * negPrice;
+    } else {
+      negotiatedTotal += it.qty * it.fallbackPrice;
+    }
+  });
+
+  return {
+    hpsTotal,
+    negotiatedTotal: hasNegotiated ? negotiatedTotal : 0,
+    hasNegotiated,
+    budgetUsed: hasNegotiated ? negotiatedTotal : 0,
+  };
+}
 
 export default function ProjectList() {
   const [projects, setProjects]   = useState([])
@@ -229,8 +323,8 @@ export default function ProjectList() {
       if (!rupUtilization[noSirup]) {
         rupUtilization[noSirup] = { pagu: p.budget || 0, used: 0 };
       }
-      const hps = parseFloat(parsedData.hpsValue || 0);
-      rupUtilization[noSirup].used += (isNaN(hps) ? 0 : hps);
+      const fin = getProjectFinancials(parsedData);
+      rupUtilization[noSirup].used += fin.budgetUsed;
 
       if (!processedRups.has(noSirup)) {
         totalPagu += (p.budget || 0);
@@ -504,20 +598,28 @@ export default function ProjectList() {
                           <span className="font-mono text-[13px] font-bold text-slate-700">{fmt(project.budget)}</span>
                         </div>
                         {parsedData?.selectedPack?.noSirup && rupUtilization[parsedData.selectedPack.noSirup] && (() => {
-                          const hpsPaketIni = parseFloat(parsedData.hpsValue || 0) || 0;
+                          const fin = getProjectFinancials(parsedData);
                           const util = rupUtilization[parsedData.selectedPack.noSirup];
                           const sisa = util.pagu - util.used;
                           return (
                             <div className="text-[10px] mt-2 text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-200 shadow-sm text-left">
-                              <div className="flex justify-between items-center mb-1">
+                              <div className="flex justify-between items-center mb-1 gap-3">
                                 <span>Harga Perkiraan Sendiri (HPS):</span>
-                                <span className="font-mono font-medium text-slate-700">{fmt(hpsPaketIni)}</span>
+                                <span className="font-mono font-medium text-slate-700">{fmt(fin.hpsTotal)}</span>
                               </div>
-                              <div className="flex justify-between items-center mb-1 text-slate-500 border-b border-slate-200 pb-1 border-dashed">
-                                <span>Akumulasi HPS RUP (MAK):</span>
+                              <div className="flex justify-between items-center mb-1 gap-3">
+                                <span>Harga Tawar (Disepakati):</span>
+                                {fin.hasNegotiated ? (
+                                  <span className="font-mono font-bold text-indigo-700">{fmt(fin.negotiatedTotal)}</span>
+                                ) : (
+                                  <span className="text-[9px] font-semibold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">Belum disepakati</span>
+                                )}
+                              </div>
+                              <div className="flex justify-between items-center mb-1 gap-3 text-slate-500 border-b border-slate-200 pb-1 border-dashed">
+                                <span>Akumulasi Realisasi RUP (Harga Tawar):</span>
                                 <span className="font-mono">{fmt(util.used)}</span>
                               </div>
-                              <div className="flex justify-between items-center pt-0.5">
+                              <div className="flex justify-between items-center pt-0.5 gap-3">
                                 <span className="font-semibold text-slate-600">Sisa Pagu Anggaran RUP:</span>
                                 <span className={`font-mono font-bold ${sisa < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{fmt(sisa)}</span>
                               </div>

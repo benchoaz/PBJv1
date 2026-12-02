@@ -1,4 +1,5 @@
 import html2pdf from 'html2pdf.js';
+import { sanitizeStrictFilename } from './docFilename';
 
 /**
  * Mengumpulkan seluruh stylesheet aktif di halaman agar hasil render Chromium
@@ -416,12 +417,29 @@ export async function buildWordBlobFromElement(printSheet, docSettings = {}) {
   return new Blob(['\ufeff', header], { type: 'application/msword' });
 }
 
-export function buildZipArchiveName(selectedPack) {
-  const rawName = (selectedPack?.packName || 'Paket_PBJ').trim();
-  const safeName = rawName
-    .replace(/[\\/:*?"<>|]+/g, '-')
-    .replace(/\s+/g, '_')
-    .slice(0, 60)
-    .replace(/_+$/g, '');
-  return `Dokumen_${safeName}.zip`;
+/**
+ * Menghasilkan nama arsip ZIP berupa <Nama_Kegiatan>_<No>.zip
+ * yang hanya mengandung huruf, angka, tanda '-' dan '_'.
+ */
+export function buildZipArchiveName(selectedPack, packageMetadata = {}, namaAcara = '') {
+  const rawName = (
+    namaAcara ||
+    selectedPack?.packName ||
+    packageMetadata?.sub_kegiatan ||
+    packageMetadata?.kegiatan ||
+    'Paket_PBJ'
+  ).trim();
+  const safeName = sanitizeStrictFilename(rawName, 60) || 'Paket_PBJ';
+
+  const rawNo = (
+    selectedPack?.noSirup ||
+    packageMetadata?.id_rup ||
+    packageMetadata?.nomor_dpp ||
+    packageMetadata?.nomor_bahp ||
+    ''
+  ).trim();
+  const isValidNo = rawNo && !rawNo.startsWith('[') && !/^\.+$/.test(rawNo);
+  const safeNo = isValidNo ? sanitizeStrictFilename(rawNo, 40) : '';
+
+  return safeNo ? `${safeName}_${safeNo}.zip` : `${safeName}.zip`;
 }

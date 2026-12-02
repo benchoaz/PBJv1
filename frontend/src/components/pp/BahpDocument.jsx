@@ -226,9 +226,14 @@ export default function BahpDocument({
   const penutup     = PENUTUP_TEMPLATE[templateId]     || PENUTUP_TEMPLATE.atk;
 
   const activeItems = (getPackageItems?.(submittedPack) || []).filter(i => checkedItems[i.no] && (Number(i.qty || 0) > 0));
+  const resolveNegoLineTotal = (negoObj, qtyVal) => (
+    negoObj?.lineTotal !== undefined
+      ? parseFloat(negoObj.lineTotal) || 0
+      : parseFloat(negoObj?.price || 0) * Number(qtyVal || 0)
+  );
   const grandTotal  = activeItems.reduce((acc, item) => {
     const n = negotiatedItems[item.no] || {};
-    return acc + parseFloat(n.price || 0) * Number(item.qty || 0);
+    return acc + resolveNegoLineTotal(n, item.qty);
   }, 0);
 
   // Load template-specific dynamic fields from localStorage
@@ -684,7 +689,7 @@ export default function BahpDocument({
               const tayang  = parseFloat(nego.tayang  ?? item.tayang ?? item.price ?? 0);
               const negoVal = parseFloat(nego.price   ?? 0);
               const vendor  = nego.vendor || item.vendor || item.dppVendor || '-';
-              const total   = negoVal * (item.qty || 1);
+              const total   = resolveNegoLineTotal(nego, item.qty || 1);
               const status  = nego.itemStatus || 'Tersedia';
               return (
                 <tr key={item.no} className={idx % 2 === 0 ? 'bg-white' : ''}>

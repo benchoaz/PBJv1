@@ -60,6 +60,59 @@ DPA_LINE_PAT = re.compile(
     r'(\d+(?:[,.]\d+)?)\s*(?:/\s*)?([a-zA-Z]{2,12})\s*(?:x|@)\s*(?:Rp\.?\s*)?(\d{1,3}(?:\.\d{3})+)',
     re.IGNORECASE
 )
+# Angka ukuran/kemasan di dalam spesifikasi yang TIDAK BOLEH dianggap sebagai volume belanja
+SPEC_MEASURE_PAT = re.compile(
+    r'\b\d+(?:[,.]\d+)?\s*(?:ml|cc|gr|gram|mg|gsm|inch|inci|cm|mm|watt|w|volt|v|ampere|gb|tb|mb|kbps|mbps|hz|mah|lumens?)\b',
+    re.IGNORECASE
+)
+
+
+def reconcile_items_with_block_math(items: List['RincianItem'], block_text: str) -> List['RincianItem']:
+    """Koreksi silang volume & harga_satuan terhadap koefisien (a x b) dan nominal harga yang tercetak di teks DPA."""
+    if not items or not block_text:
+        return items
+
+    # Kumpulkan semua kandidat koefisien perkalian (misal: "50 Orang x 5 Kali" -> 250.0)
+    multi_vols = []
+    for m in re.finditer(r'(\d+(?:[,.]\d+)?)\s*[a-zA-Z]{1,15}\s*[x×]\s*(\d+(?:[,.]\d+)?)\s*[a-zA-Z]{1,15}', block_text, re.IGNORECASE):
+        try:
+            v1 = float(m.group(1).replace(',', '.'))
+            v2 = float(m.group(2).replace(',', '.'))
+            if v1 > 0 and v2 > 0:
+                multi_vols.append(v1 * v2)
+        except Exception:
+            pass
+
+    # Kumpulkan semua nominal harga yang tercetak di teks DPA
+    printed_prices = set()
+    for n in NOMINAL.findall(block_text):
+        try:
+            val = int(n.replace('.', ''))
+            if val >= 100:
+                printed_prices.add(val)
+        except Exception:
+            pass
+
+    for it in items:
+        if it.harga_total <= 0:
+            continue
+        # Jika hasil perkalian saat ini tidak cocok tepat dengan harga_total, atau harga_satuan bukan nominal tercetak di PDF
+        exact_now = (it.volume > 0 and abs(it.volume * it.harga_satuan - it.harga_total) <= 1 and it.harga_satuan in printed_prices)
+        if exact_now:
+            continue
+
+        # Cari pasangan (koefisien_vol, printed_price) yang hasil kalinya tepat sama dengan harga_total
+        matched_pair = None
+        for p in sorted(printed_prices):
+            if p > 0 and it.harga_total % p == 0:
+                derived_vol = float(it.harga_total // p)
+                if any(abs(mv - derived_vol) < 0.01 for mv in multi_vols):
+                    matched_pair = (derived_vol, p)
+                    break
+
+        if matched_pair:
+            it.volume, it.harga_satuan = matched_pair
+    return items
 
 # Nama barang: baris yang diawali huruf kapital, bukan angka, panjang 5-80 char
 ITEM_NAME_PAT = re.compile(r'^([A-Z][A-Za-z0-9\s/\-\.&,()]{4,79}?)(?:\s+\d|\s*$)', re.MULTILINE)
@@ -339,14 +392,16 @@ def extract_rincian_from_block(block_text: str) -> List[RincianItem]:
             vol_str = str(vol_multi)
             satuan = f"{multi_match.group(2).capitalize()} / {multi_match.group(4).capitalize()}"
         else:
+            # Hilangkan angka ukuran/spesifikasi (misal: "600 ml", "70 gsm") agar tidak tertangkap sebagai volume
+            line_for_vol = SPEC_MEASURE_PAT.sub(' ', line)
             # Cari satuan dan volume menggunakan SATUAN_PAT biasa
-            sat_match = SATUAN_PAT.search(line)
+            sat_match = SATUAN_PAT.search(line_for_vol)
             satuan = sat_match.group(2) if sat_match else None
             vol_str = sat_match.group(1) if sat_match else None
 
             # Jika tidak ketemu satuan standar, cari pola alternatif volume (misal: "Volume: 120 Rim")
             if not satuan:
-                alt_match = re.search(r'(?:volume:?\s*)?(\d+[\.,]?\d*)\s*(?:per\s*)?([a-zA-Z]{2,12})\b', line, re.IGNORECASE)
+                alt_match = re.search(r'(?:volume:?\s*)?(\d+[\.,]?\d*)\s*(?:per\s*)?([a-zA-Z]{2,12})\b', line_for_vol, re.IGNORECASE)
                 if alt_match:
                     vol_str = alt_match.group(1)
                     sat_candidate = alt_match.group(2)
@@ -500,9 +555,12 @@ SPAM FILTERING & GARBAGE EXCLUSION:
 - JANGAN PERNAH memasukkan baris rencana realisasi bulanan (seperti 'Januari', 'Februari', dst.), baris total/jumlah sub kegiatan (seperti 'Jumlah Anggaran Sub Kegiatan', 'Jumlah'), nama pejabat/Camat, NIP, tanda tangan, atau baris rekapitulasi ke dalam hasil ekstraksi rincian!
 - JIKA di teks DPA terdapat item dengan nominal harga/jumlah Rp 0,00 (atau Rp 0), itu berarti item tersebut sudah terhapus/dihapus, sehingga JANGAN dimasukkan ke dalam hasil ekstraksi!
 
-ATURAN KALKULASI VOLUME & HARGA:
-- Jika volume dalam bentuk peraklian (misal: "50 Orang x 10 Kali"), Anda WAJIB mengalikan angkanya (50 x 10 = 500) dan memasukkan hasil akhirnya (500) ke field "volume". Satuan menjadi gabungannya (misal: "Orang / Kali").
-- Pastikan rumus `volume * harga_satuan = harga_total` selalu akurat!
+ATURAN KALKULASI VOLUME, SATUAN & HARGA (WAJIB PRESISI):
+- DILARANG KERAS mengambil angka ukuran/kemasan di dalam spesifikasi produk (seperti "600 ml", "330 ml", "500 gr", "70 gsm", "14 inch", "250 ml") sebagai field "volume"! Angka tersebut adalah bagian dari "nama"/spesifikasi barang.
+- Jika kolom Koefisien/Volume berbentuk perkalian (misal: "50 Orang x 5 Kali"), WAJIB kalikan angkanya (50 x 5 = 250) sebagai field "volume".
+- Untuk field "satuan", WAJIB ambil dari kolom Satuan resmi di tabel DPA (misal: "Botol", "Kotak", "Buah", "Dus", "Rim", "Paket"), JANGAN menimpa dengan gabungan koefisien atau default "Buah" jika kolom Satuan tertulis jelas (misal "Botol").
+- Untuk field "harga_satuan", WAJIB ambil angka harga yang tercetak di kolom Harga pada tabel DPA (misal Rp5.000,00 -> 5000). JANGAN membagi harga_total dengan angka spesifikasi!
+- Pastikan rumus `volume * harga_satuan = harga_total` selalu tepat!
 
 Format output WAJIB berupa JSON ARRAY murni yang berisi objek dengan format berikut (tanpa kata pengantar, penjelasan, atau pembungkus markdown ```json):
 [
@@ -951,19 +1009,21 @@ def parse_volume_and_unit(vol_text: str, unit_text: str = "") -> Tuple[float, st
     return vol, normalize_satuan(u_str or "Buah")
 
 def detect_table_columns(row: List[str]) -> Optional[dict]:
-    """Deteksi indeks kolom dari baris header tabel DPA/RKA."""
+    """Deteksi indeks kolom dari baris header tabel DPA/RKA (mendukung header 1 atau 2 baris)."""
     lowered = [c.lower() for c in row]
     joined = " ".join(lowered)
-    if not any(k in joined for k in ['uraian', 'rekening', 'rincian', 'nama barang', 'komponen']):
+    if not any(k in joined for k in ['uraian', 'rekening', 'rincian', 'nama barang', 'komponen', 'koefisien', 'satuan']):
         return None
-    if not any(k in joined for k in ['jumlah', 'total', 'anggaran', 'harga', 'pagu']):
+    if not any(k in joined for k in ['jumlah', 'total', 'anggaran', 'harga', 'pagu', 'koefisien', 'satuan']):
         return None
 
     col_map = {}
     for idx, cell in enumerate(lowered):
         if 'kode' in cell and 'kode' not in col_map:
             col_map['kode'] = idx
-        elif any(k in cell for k in ['uraian', 'rincian', 'nama barang', 'komponen']) and 'uraian' not in col_map:
+        elif any(k in cell for k in ['uraian', 'nama barang', 'komponen']) and 'uraian' not in col_map:
+            col_map['uraian'] = idx
+        elif 'rincian' in cell and 'perhitungan' not in cell and 'uraian' not in col_map:
             col_map['uraian'] = idx
         elif any(k in cell for k in ['koefisien', 'volume', 'vol', 'qty']) and 'vol' not in col_map:
             col_map['vol'] = idx
@@ -975,6 +1035,70 @@ def detect_table_columns(row: List[str]) -> Optional[dict]:
             col_map['total'] = idx
     return col_map if len(col_map) >= 2 else None
 
+
+def _is_header_like_row(clean_row: List[str]) -> bool:
+    joined = " ".join(c.lower() for c in clean_row if c)
+    hits = sum(1 for k in ['kode rekening', 'uraian', 'rincian perhitungan', 'koefisien', 'volume', 'satuan', 'harga', 'ppn', 'jumlah'] if k in joined)
+    return hits >= 2
+
+
+def _extract_shifted_item_cells(clean_row: List[str]) -> Optional[Tuple[str, str, str, int, int]]:
+    """Fallback cerdas jika kolom tabel PDF bergeser (misal di halaman lanjutan tanpa kolom Kode Rekening)."""
+    non_empty = [(i, c) for i, c in enumerate(clean_row) if c]
+    if len(non_empty) < 3:
+        return None
+    # Cari sel nominal Rp dari kanan ke kiri
+    rp_cells = [(i, parse_idr_number(c)) for i, c in non_empty if re.search(r'rp|\d{1,3}(?:\.\d{3})+', c, re.IGNORECASE) and '%' not in c]
+    rp_cells = [(i, v) for i, v in rp_cells if v > 0]
+    if not rp_cells:
+        return None
+    total_idx, harga_tot = rp_cells[-1]
+    harga_sat = rp_cells[-2][1] if len(rp_cells) >= 2 else 0
+
+    # Cari sel uraian/nama (sel teks paling kiri sebelum sel angka/volume yang bukan kode rekening)
+    nama_idx, nama_cell = -1, ""
+    for i, c in non_empty:
+        if i >= total_idx:
+            break
+        if REKENING_CODE_ANY.search(c) or re.match(r'^[\d.,\s%]+$', c):
+            continue
+        if re.search(r'[a-zA-Z]{3,}', c) and not re.match(r'^\d+(?:[,.]\d+)?\s*[a-zA-Z0-9/]{1,6}$', c):
+            nama_idx, nama_cell = i, c
+            break
+    if not nama_cell:
+        return None
+
+    # Cari sel volume (sel setelah nama_idx dan sebelum harga/total yang mengandung angka)
+    vol_idx, vol_text = -1, ""
+    first_rp_idx = rp_cells[0][0]
+    for i, c in non_empty:
+        if i <= nama_idx or i >= first_rp_idx:
+            continue
+        if re.search(r'\d+', c) and '%' not in c and not re.search(r'^rp', c, re.IGNORECASE):
+            vol_idx, vol_text = i, c
+            break
+    if not vol_text:
+        return None
+
+    satuan_cell = ""
+    for i, c in non_empty:
+        if i > vol_idx and i < first_rp_idx and '%' not in c and not re.search(r'\d', c):
+            satuan_cell = c
+            break
+    return nama_cell, vol_text, satuan_cell, harga_sat, harga_tot
+
+
+def _filter_parent_accounts(rekenings: List[RekeningDPA]) -> List[RekeningDPA]:
+    """Hapus kode rekening induk (misal 5.1.02.01.001) jika ada rekening detail di bawahnya (5.1.02.01.001.00026)."""
+    all_codes = [r.kode_rekening for r in rekenings]
+    filtered = []
+    for r in rekenings:
+        has_child = any(c != r.kode_rekening and c.startswith(r.kode_rekening + ".") for c in all_codes)
+        if has_child and len(r.rincian) == 0:
+            continue
+        filtered.append(r)
+    return filtered
+
 def rows_to_rekening_list(rows: List[List[str]], source_label: str, base_confidence: int = 95) -> List[RekeningDPA]:
     """Konversi baris-baris tabel (PDF fitz maupun Excel) menjadi daftar RekeningDPA terstruktur."""
     rekenings: List[RekeningDPA] = []
@@ -982,16 +1106,29 @@ def rows_to_rekening_list(rows: List[List[str]], source_label: str, base_confide
     group_major = ""
     group_minor = ""
     col_map: dict = {}
+    pending_header_row: Optional[List[str]] = None
 
     for row in rows:
         clean_row = [str(c).replace("\n", " ").strip() if c is not None else "" for c in row]
         if not any(clean_row):
             continue
 
-        detected_cols = detect_table_columns(clean_row)
-        if detected_cols:
-            col_map = detected_cols
+        if _is_header_like_row(clean_row):
+            if pending_header_row and len(pending_header_row) == len(clean_row):
+                merged_hdr = [f"{a} {b}".strip() for a, b in zip(pending_header_row, clean_row)]
+                detected_cols = detect_table_columns(merged_hdr)
+                if detected_cols:
+                    col_map = detected_cols
+                pending_header_row = None
+                continue
+            detected_cols = detect_table_columns(clean_row)
+            if detected_cols:
+                col_map = detected_cols
+                pending_header_row = clean_row if 'vol' not in detected_cols else None
+                continue
+            pending_header_row = clean_row
             continue
+        pending_header_row = None
 
         # Cari kode rekening di kolom kode atau 3 kolom pertama
         search_span = " ".join(clean_row[:min(3, len(clean_row))])
@@ -1047,58 +1184,68 @@ def rows_to_rekening_list(rows: List[List[str]], source_label: str, base_confide
         if any(k in nama_cell.lower() for k in ['jumlah anggaran', 'total anggaran', 'sub total', 'subtotal']):
             continue
 
-        # Deteksi baris pengelompokan [ # ] atau [ - ]
-        if nama_cell and (not vol_text or not re.search(r'\d+', vol_text)):
-            if re.match(r'^\[\s*#\s*\]', nama_cell):
-                raw_major = re.sub(r'^\[\s*#\s*\]\s*', '', nama_cell).strip()
-                group_major = re.sub(r'(?i)sumber dana:.*', '', raw_major).strip()
-                group_minor = ""
-                continue
-            elif re.match(r'^\[\s*\-\s*\]', nama_cell):
-                group_minor = re.sub(r'^\[\s*\-\s*\]\s*', '', nama_cell).strip()
-                continue
-            elif not current_rek.rincian and len(nama_cell) > 2:
-                if nama_cell.lower() not in current_rek.uraian.lower() and not re.match(r'^[\d.,\sRp-]+$', nama_cell):
-                    current_rek.uraian = (current_rek.uraian + " " + nama_cell).strip()[:150]
-                continue
+        # Deteksi pergeseran kolom (misal tabel lanjutan di halaman baru tanpa kolom Kode Rekening)
+        shifted_data = None
+        if not vol_text or not re.search(r'\d+', vol_text) or re.match(r'^[\d.,]+\s*[a-zA-Z0-9/]{0,6}$', nama_cell):
+            shifted_data = _extract_shifted_item_cells(clean_row)
 
-        if vol_text and re.search(r'\d+', vol_text):
+        if shifted_data:
+            nama_cell, vol_text, satuan_cell, harga_sat, harga_tot = shifted_data
+            vol, satuan_norm = parse_volume_and_unit(vol_text, satuan_cell)
+        else:
+            # Deteksi baris pengelompokan [ # ] atau [ - ]
+            if nama_cell and (not vol_text or not re.search(r'\d+', vol_text)):
+                if re.match(r'^\[\s*#\s*\]', nama_cell):
+                    raw_major = re.sub(r'^\[\s*#\s*\]\s*', '', nama_cell).strip()
+                    group_major = re.sub(r'(?i)sumber dana:.*', '', raw_major).strip()
+                    group_minor = ""
+                    continue
+                elif re.match(r'^\[\s*\-\s*\]', nama_cell):
+                    group_minor = re.sub(r'^\[\s*\-\s*\]\s*', '', nama_cell).strip()
+                    continue
+                elif not current_rek.rincian and len(nama_cell) > 2:
+                    has_money_in_row = any(parse_idr_number(c) > 0 for c in clean_row[max(1, idx_nama + 1):])
+                    if not has_money_in_row and nama_cell.lower() not in current_rek.uraian.lower() and not re.match(r'^[\d.,\sRp-]+$', nama_cell):
+                        current_rek.uraian = (current_rek.uraian + " " + nama_cell).strip()[:150]
+                    continue
+
+            if not (vol_text and re.search(r'\d+', vol_text)):
+                continue
             satuan_cell = clean_row[idx_sat] if idx_sat < len(clean_row) else ""
             vol, satuan_norm = parse_volume_and_unit(vol_text, satuan_cell)
-
             harga_sat = parse_idr_number(clean_row[idx_harga]) if idx_harga < len(clean_row) else 0
             harga_tot = parse_idr_number(clean_row[idx_total]) if idx_total < len(clean_row) else 0
 
-            if harga_tot == 0 and harga_sat > 0:
-                harga_tot = int(round(vol * harga_sat))
-            elif harga_sat == 0 and harga_tot > 0 and vol > 0:
-                harga_sat = int(round(harga_tot / vol))
+        if harga_tot == 0 and harga_sat > 0:
+            harga_tot = int(round(vol * harga_sat))
+        elif harga_sat == 0 and harga_tot > 0 and vol > 0:
+            harga_sat = int(round(harga_tot / vol))
 
-            if harga_tot > 0 and nama_cell:
-                combined_group = ""
-                if group_major and group_minor:
-                    combined_group = f"[{group_major} - {group_minor}]"
-                elif group_major:
-                    combined_group = f"[{group_major}]"
-                elif group_minor:
-                    combined_group = f"[{group_minor}]"
+        if harga_tot > 0 and nama_cell:
+            combined_group = ""
+            if group_major and group_minor:
+                combined_group = f"[{group_major} - {group_minor}]"
+            elif group_major:
+                combined_group = f"[{group_major}]"
+            elif group_minor:
+                combined_group = f"[{group_minor}]"
 
-                nama_final = f"{combined_group} {nama_cell}".strip() if combined_group else nama_cell
-                current_rek.rincian.append(RincianItem(
-                    no=len(current_rek.rincian) + 1,
-                    nama=nama_final[:200],
-                    volume=vol,
-                    satuan=satuan_norm,
-                    harga_satuan=harga_sat,
-                    harga_total=harga_tot
-                ))
+            nama_final = f"{combined_group} {nama_cell}".strip() if combined_group else nama_cell
+            current_rek.rincian.append(RincianItem(
+                no=len(current_rek.rincian) + 1,
+                nama=nama_final[:200],
+                volume=vol,
+                satuan=satuan_norm,
+                harga_satuan=harga_sat,
+                harga_total=harga_tot
+            ))
 
     if current_rek and (current_rek.pagu > 0 or len(current_rek.rincian) > 0):
         if current_rek.pagu == 0 and current_rek.rincian:
             current_rek.pagu = sum(item.harga_total for item in current_rek.rincian)
         rekenings.append(current_rek)
 
-    return rekenings
+    return _filter_parent_accounts(rekenings)
 
 def run_table_extraction_pipeline(doc: fitz.Document, ai_provider: str = "", api_key: str = "", esc_provider: str = "", esc_key: str = "") -> List[RekeningDPA]:
     all_rows: List[List[str]] = []
@@ -1207,10 +1354,11 @@ def run_extraction_pipeline(doc: fitz.Document, full_ocr_text: str, use_ocr: boo
         if ai_provider and api_key:
             print(f"✨ Memanggil AI Refiner ({ai_provider}) untuk merapikan rincian...")
             rincian = refine_rincian_with_ai(block_after, ai_provider, api_key)
+            rincian = reconcile_items_with_block_math(rincian, block_after)
             
         # Fallback ke regex lokal jika AI tidak membuahkan hasil atau dinonaktifkan
         if not rincian:
-            rincian = extract_rincian_from_block(block_after)
+            rincian = reconcile_items_with_block_math(extract_rincian_from_block(block_after), block_after)
 
         # Confidence
         conf = 30
@@ -2010,7 +2158,10 @@ ATURAN REFINEMENT KETAT (PARENT-CHILD-GRANDCHILD TREE):
 3. JANGAN PERNAH memasukkan baris rencana realisasi bulanan (seperti 'Januari', 'Februari', dst.), baris total/jumlah sub kegiatan (seperti 'Jumlah Anggaran Sub Kegiatan', 'Jumlah'), nama pejabat/Camat, NIP, tanda tangan, atau baris rekapitulasi ke dalam rincian!
 4. STOP CONDITION GRUPING: Seluruh item rincian di bawah rekening aktif harus tetap dikelompokkan ke rekening yang sama sampai muncul kode rekening sibling berikutnya! Jangan memutus grouping hanya karena perpindahan baris atau spesifikasi.
 5. JIKA di teks DPA terdapat item dengan nominal harga/jumlah Rp 0,00 (atau Rp 0), itu berarti item tersebut sudah terhapus/dihapus, sehingga JANGAN dimasukkan ke dalam rincian!
-6. Sesuaikan volume, satuan, dan harga satuan secara wajar dan logis sesuai angka yang tertulis di teks DPA agar total penjumlahannya PAS 100% sama dengan target pagu: Rp {req.target_pagu}.
+6. Sesuaikan volume, satuan, dan harga satuan PERSIS sesuai kolom Koefisien/Volume, Satuan, dan Harga di teks DPA asli:
+   - DILARANG mengambil angka ukuran pada spesifikasi (misal: "600 ml", "330 ml", "70 gsm") sebagai "volume".
+   - Jika ada koefisien perkalian (misal "50 Orang x 5 Kali"), "volume" = 250, "satuan" = kolom Satuan tabel (misal "Botol"), "harga_satuan" = nominal tercetak (misal 5000).
+   - Pastikan total penjumlahannya PAS 100% sama dengan target pagu: Rp {req.target_pagu}.
 7. Anda harus mengembalikan respons HANYA berupa array JSON yang valid tanpa markdown formatting. Setiap elemen harus memiliki keys: "no" (int), "nama" (string), "volume" (float), "satuan" (string), "harga_satuan" (int), "harga_total" (int).
 
 Format JSON keluaran yang diwajibkan:
@@ -2022,6 +2173,7 @@ Format JSON keluaran yang diwajibkan:
         print("DEBUG: calling refine_rincian_with_ai...")
         raw_res = refine_rincian_with_ai(prompt, req.provider, req.api_key, is_custom_prompt=True)
         if raw_res:
+            raw_res = reconcile_items_with_block_math(raw_res, raw_block_text)
             items_res = []
             for idx, item in enumerate(raw_res):
                 if item.harga_satuan == 0 or item.harga_total == 0:

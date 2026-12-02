@@ -7,6 +7,8 @@ export default function ProxyTester() {
   const [results, setResults] = useState([]);
   const [isTesting, setIsTesting] = useState(false);
   const [selectedProxy, setSelectedProxy] = useState('');
+  const [verifiedProxies, setVerifiedProxies] = useState([]);
+  const [isFetchingAuto, setIsFetchingAuto] = useState(false);
   const [parsedCount, setParsedCount] = useState(0);
   const [progress, setProgress] = useState({ current: 0, total: 0, batch: 0 });
   const abortRef = useRef(false);
@@ -14,6 +16,20 @@ export default function ProxyTester() {
   useEffect(() => {
     const saved = localStorage.getItem('pbj_scraper_proxy');
     if (saved) setSelectedProxy(saved);
+
+    fetch('/api/survey/proxy-config')
+      .then(r => r.ok ? r.json() : null)
+      .then(cfg => {
+        if (!cfg) return;
+        if (cfg.activeProxy) {
+          setSelectedProxy(cfg.activeProxy);
+          localStorage.setItem('pbj_scraper_proxy', cfg.activeProxy);
+        }
+        if (Array.isArray(cfg.verifiedProxies)) {
+          setVerifiedProxies(cfg.verifiedProxies);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Parse: support IP:PORT, IP:PORT:USER:PASS, and WebShare copy-paste
@@ -54,16 +70,14 @@ export default function ProxyTester() {
     setParsedCount(extractProxies(val).length);
   };
 
-  const handleTest = async () => {
-    const proxies = extractProxies(proxyInput);
-    if (proxies.length === 0) return alert('Tidak ada proxy IP:PORT yang valid.\nPastikan format setiap baris dimulai dengan angka IP:PORT');
-
+  const runBatchTest = async (proxies) => {
     abortRef.current = false;
     setIsTesting(true);
     setResults([]);
 
     const totalBatches = Math.ceil(proxies.length / BATCH_SIZE);
     setProgress({ current: 0, total: proxies.length, batch: 0 });
+    let collected = [];
 
     for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
       if (abortRef.current) break;
@@ -80,15 +94,12 @@ export default function ProxyTester() {
 
         if (!res.ok) {
           if (res.status === 504 || res.status === 502 || res.status === 503) {
-            // Batch ini timeout — tandai semua sebagai dead dan lanjut
             const fallback = batchProxies.map(p => {
               const [ip, port] = p.split(':');
               return { proxy: p, ip, port, status: 'dead', level: '-', speed: '-', country: '--', https: false, inaproc: false, latency: null };
             });
-            setResults(prev => {
-              const merged = [...prev, ...fallback];
-              return sortResults(merged);
-            });
+            collected = sortResults([...collected, ...fallback]);
+            setResults(collected);
             continue;
           }
           throw new Error(`Server error: ${res.status}`);
@@ -96,27 +107,64 @@ export default function ProxyTester() {
 
         const data = await res.json();
         if (data.results) {
-          setResults(prev => {
-            const merged = [...prev, ...data.results];
-            return sortResults(merged);
-          });
+          collected = sortResults([...collected, ...data.results]);
+          setResults(collected);
         }
       } catch (err) {
         if (err.message.includes('DOCTYPE') || err.message.includes('not valid JSON')) {
-          // Backend down, skip batch ini
           const fallback = batchProxies.map(p => {
             const [ip, port] = p.split(':');
             return { proxy: p, ip, port, status: 'dead', level: '-', speed: '-', country: '--', https: false, inaproc: false, latency: null, error: 'server down' };
           });
-          setResults(prev => sortResults([...prev, ...fallback]));
+          collected = sortResults([...collected, ...fallback]);
+          setResults(collected);
         } else {
           console.error('Batch error:', err.message);
         }
       }
     }
 
+    const ready = collected.filter(r => r.status === 'alive' && r.inaproc);
+    if (ready.length > 0) {
+      setVerifiedProxies(ready);
+      fetch('/api/survey/proxy-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ verifiedProxies: ready })
+      }).catch(() => {});
+    }
+
     setProgress(p => ({ ...p, current: proxies.length }));
     setIsTesting(false);
+  };
+
+  const handleTest = async () => {
+    const proxies = extractProxies(proxyInput);
+    if (proxies.length === 0) return alert('Tidak ada proxy IP:PORT yang valid.\nPastikan format setiap baris dimulai dengan angka IP:PORT');
+    await runBatchTest(proxies);
+  };
+
+  const handleAutoSearchAndTest = async () => {
+    setIsFetchingAuto(true);
+    try {
+      const res = await fetch('/api/survey/fetch-proxies?country=ID');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const fetched = data.proxies || [];
+      if (fetched.length === 0) {
+        alert('Tidak ada proxy Indonesia gratis yang ditemukan saat ini. Silakan coba lagi beberapa saat.');
+        return;
+      }
+      const text = fetched.join('\n');
+      setProxyInput(text);
+      setParsedCount(fetched.length);
+      setIsFetchingAuto(false);
+      await runBatchTest(fetched);
+    } catch (err) {
+      alert('Gagal mencari proxy otomatis: ' + err.message);
+    } finally {
+      setIsFetchingAuto(false);
+    }
   };
 
   const handleStop = () => {
@@ -137,15 +185,29 @@ export default function ProxyTester() {
     });
   };
 
-  const handleSave = (proxy) => {
+  const handleSave = async (proxy) => {
     localStorage.setItem('pbj_scraper_proxy', proxy);
     setSelectedProxy(proxy);
-    alert(`✅ Proxy ${proxy} tersimpan!\nAkan digunakan otomatis saat Survei HPS.`);
+    try {
+      await fetch('/api/survey/proxy-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activeProxy: proxy })
+      });
+    } catch {}
+    alert(`✅ Proxy ${proxy} tersimpan di server & browser!\nAkan digunakan otomatis saat Survei & Capture Gambar.`);
   };
 
-  const handleClear = () => {
+  const handleClear = async () => {
     localStorage.removeItem('pbj_scraper_proxy');
     setSelectedProxy('');
+    try {
+      await fetch('/api/survey/proxy-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activeProxy: null })
+      });
+    } catch {}
     alert('Proxy aktif telah dihapus.');
   };
 
@@ -258,16 +320,35 @@ export default function ProxyTester() {
           </div>
 
           {/* TOMBOL */}
-          <div className="flex gap-3 mb-6">
+          <div className="flex flex-col sm:flex-row gap-3 mb-6">
             {!isTesting ? (
-              <button
-                onClick={handleTest}
-                disabled={parsedCount === 0}
-                className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition-all hover:shadow-lg hover:shadow-indigo-200 flex items-center justify-center gap-2 text-sm"
-              >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                Mulai Uji {parsedCount} Proxy ({totalBatches} batch × {BATCH_SIZE})
-              </button>
+              <>
+                <button
+                  onClick={handleAutoSearchAndTest}
+                  disabled={isFetchingAuto}
+                  className="sm:w-auto px-5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition-all hover:shadow-lg hover:shadow-emerald-200 flex items-center justify-center gap-2 text-sm"
+                >
+                  {isFetchingAuto ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-emerald-200 border-t-white rounded-full animate-spin" />
+                      Mencari Proxy ID...
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" /></svg>
+                      Cari Proxy Indonesia Otomatis &amp; Uji
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={handleTest}
+                  disabled={parsedCount === 0 || isFetchingAuto}
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition-all hover:shadow-lg hover:shadow-indigo-200 flex items-center justify-center gap-2 text-sm"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+                  Mulai Uji {parsedCount} Proxy ({totalBatches} batch × {BATCH_SIZE})
+                </button>
+              </>
             ) : (
               <>
                 <div className="flex-1 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3 flex items-center gap-3">
@@ -294,6 +375,51 @@ export default function ProxyTester() {
               </>
             )}
           </div>
+
+          {/* PROXY TERSELEKSI SIAP PAKAI */}
+          {verifiedProxies.length > 0 && (
+            <div className="mb-6 bg-indigo-50/70 border border-indigo-200 rounded-xl p-4">
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-indigo-900">
+                    🎯 Proxy Terseleksi Siap Pakai ({verifiedProxies.length})
+                  </h2>
+                  <p className="text-[11px] text-indigo-700">
+                    Sudah lolos uji ke <code className="font-mono">katalog.inaproc.id</code> — siap dipakai untuk Survei &amp; Capture Gambar.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {verifiedProxies.map((vp, idx) => {
+                  const isActive = selectedProxy === vp.proxy;
+                  return (
+                    <div
+                      key={idx}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                        isActive ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-indigo-100'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono font-bold text-slate-800 truncate">{vp.proxy}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {vp.latency ? `${vp.latency}ms` : vp.speed} · HTTPS ✓
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => (isActive ? handleClear() : handleSave(vp.proxy))}
+                        title={isActive ? 'Klik untuk menonaktifkan proxy' : 'Gunakan proxy ini'}
+                        className={`shrink-0 px-2.5 py-1 rounded-md font-bold text-[11px] transition-colors ${
+                          isActive ? 'bg-emerald-500 hover:bg-rose-500 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                        }`}
+                      >
+                        {isActive ? '✓ Aktif (Nonaktifkan)' : 'Gunakan'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* SUMMARY STATS */}
           {results.length > 0 && (
@@ -372,13 +498,13 @@ export default function ProxyTester() {
                           <td className="px-3 py-2.5 text-center">
                             {r.status === 'alive' && (
                               <button
-                                onClick={() => handleSave(r.proxy)}
-                                disabled={isActive}
+                                onClick={() => (isActive ? handleClear() : handleSave(r.proxy))}
+                                title={isActive ? 'Klik untuk menonaktifkan proxy' : 'Gunakan proxy ini'}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                  isActive ? 'bg-emerald-500 text-white cursor-default' : 'bg-indigo-600 hover:bg-indigo-700 text-white hover:shadow-md hover:shadow-indigo-200'
+                                  isActive ? 'bg-emerald-500 hover:bg-rose-500 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white hover:shadow-md hover:shadow-indigo-200'
                                 }`}
                               >
-                                {isActive ? '✓ Aktif' : 'Gunakan'}
+                                {isActive ? '✓ Aktif (Nonaktifkan)' : 'Gunakan'}
                               </button>
                             )}
                           </td>

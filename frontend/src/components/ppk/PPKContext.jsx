@@ -742,8 +742,8 @@ export function PPKProvider({ children }) {
   };
 
   const handleSimpanPaket = async (silent = false) => {
-    // Prevent overlapping saves to avoid duplicate creation race conditions
-    if (silent && isSavingRef.current) {
+    // Prevent overlapping saves (including manual click while background save runs)
+    if (isSavingRef.current) {
       return;
     }
     
@@ -829,7 +829,10 @@ export function PPKProvider({ children }) {
       
       const savedData = await res.json();
       if (!activeProjectId && savedData.id) {
-        setCurrentProjectId(savedData.id.toString());
+        const newId = savedData.id.toString();
+        setCurrentProjectId(newId);
+        currentProjectIdRef.current = newId;
+        localStorage.setItem('pbj_current_project_id', newId);
       }
       
       if (!silent) {
@@ -846,16 +849,16 @@ export function PPKProvider({ children }) {
     }
   };
 
-  // Auto-save silently with a debounce
-  // This prevents data loss if they click 'Kembali' or the browser Back button without explicitly saving
+  // Auto-save silently hanya untuk paket yang SUDAH pernah disimpan (punya currentProjectId).
+  // Paket baru tidak akan otomatis masuk ke Daftar Paket sebelum user menekan tombol "Simpan Paket".
   useEffect(() => {
-    if (status === 'Draft' && step > 1 && (selectedPack || Object.keys(dpaRincian).length > 0)) {
+    if (currentProjectIdRef.current && status === 'Draft' && step > 1 && (selectedPack || Object.keys(dpaRincian).length > 0)) {
       const timer = setTimeout(() => {
         handleSimpanPaket(true);
       }, 1500);
       return () => clearTimeout(timer);
     }
-  }, [step, surveyData, dpaRincian, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, dppSpecs, isHpsExemptSelected, comparisons, justifications, autoComparator, status, selectedTplId, packageMetadata]);
+  }, [step, surveyData, dpaRincian, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, dppSpecs, isHpsExemptSelected, comparisons, justifications, autoComparator, status, selectedTplId, packageMetadata, namaAcara, tanggalSurat, selectedNdTplId, techSpecs, ppnExemptItems]);
 
   const value = {
     comparisons, setComparisons,

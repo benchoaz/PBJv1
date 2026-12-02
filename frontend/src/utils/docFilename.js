@@ -1,7 +1,27 @@
 /**
- * Menghasilkan nama file yang aman (tanpa karakter ilegal OS seperti / \ : * ? " < > |)
+ * Membersihkan string agar HANYA mengandung huruf (a-z, A-Z), angka (0-9),
+ * tanda minus (-), dan garis bawah (_).
+ */
+export function sanitizeStrictFilename(str, maxLength = 0) {
+  let clean = String(str || '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[\\/:*?"<>|.,;()[\]{}]+/g, '-')
+    .replace(/[^a-zA-Z0-9_-]+/g, '')
+    .replace(/-+/g, '-')
+    .replace(/_+/g, '_')
+    .replace(/^[-_]+|[-_]+$/g, '');
+
+  if (maxLength > 0 && clean.length > maxLength) {
+    clean = clean.slice(0, maxLength).replace(/[-_]+$/g, '');
+  }
+  return clean;
+}
+
+/**
+ * Menghasilkan nama file yang aman (hanya huruf, angka, '-' dan '_')
  * berdasarkan jenis dokumen dan nomor surat yang sedang aktif.
- * Contoh: "Nota_Dinas_000.3.1-038-ND-KEC.BESUK-2026"
+ * Contoh: "Nota_Dinas_000-3-1-038-ND-KEC-BESUK-2026"
  */
 export function buildDocumentFilename(activeDocPreview, packageMetadata = {}, docSettings = {}) {
   const labelMap = {
@@ -13,7 +33,7 @@ export function buildDocumentFilename(activeDocPreview, packageMetadata = {}, do
     hps: 'Penetapan_HPS',
   };
 
-  const docLabel = labelMap[activeDocPreview] || `Dokumen_${activeDocPreview || 'PBJ'}`;
+  const docLabel = sanitizeStrictFilename(labelMap[activeDocPreview] || `Dokumen_${activeDocPreview || 'PBJ'}`) || 'Dokumen';
   const nomorBase = docSettings?.formatNomorSurat || '027/{nomor}/BPBJ/2026';
 
   const nomorMap = {
@@ -33,13 +53,8 @@ export function buildDocumentFilename(activeDocPreview, packageMetadata = {}, do
     return docLabel;
   }
 
-  const safeNomor = rawNomor
-    .replace(/[\\/:*?"<>|]+/g, '-')
-    .replace(/\s+/g, '_')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-
-  return `${docLabel}_${safeNomor}`;
+  const safeNomor = sanitizeStrictFilename(rawNomor);
+  return safeNomor ? `${docLabel}_${safeNomor}` : docLabel;
 }
 
 /**

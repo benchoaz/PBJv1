@@ -18,6 +18,7 @@ import {
   formatTitleCase
 } from '../../config/maintenanceConfig';
 import { loadUsers, getCachedUsers, resolveActiveOfficial } from '../../utils/userStore';
+import { calculateLineTotalInaproc } from '../../utils/ppnDetector';
 
 
 const getDynamicProductLink = (vendorName, keyword) => {
@@ -178,7 +179,7 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
   const {
     activeDocPreview, setActiveDocPreview,
     selectedPack,
-    hpsValue, hpsPrices, negotiatedPrices,
+    hpsValue, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, ppnExemptItems,
     currentUser,
     docSettings,
     dppSpecs,
@@ -318,7 +319,7 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
       const url = URL.createObjectURL(zipBlob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = buildZipArchiveName(selectedPack);
+      link.download = buildZipArchiveName(selectedPack, packageMetadata);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -740,6 +741,13 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
 
         map[item.no] = {
           price: negoPrice,
+          lineTotal: (negotiatedBeforeTaxPrices && negotiatedBeforeTaxPrices[item.name] !== undefined)
+            ? calculateLineTotalInaproc(
+                negotiatedBeforeTaxPrices[item.name],
+                Number(item.qty || 0),
+                typeof ppnExemptItems?.[item.name] === 'object' ? Boolean(ppnExemptItems?.[item.name]?.isExempt) : Boolean(ppnExemptItems?.[item.name])
+              ).grandTotal
+            : negoPrice * Number(item.qty || 0),
           tayang: tayangPrice,
           vendor: vendorName,
           linkSelected: prodLink,

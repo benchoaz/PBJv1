@@ -9,6 +9,18 @@
  */
 
 /**
+ * Hitung PPN 11% efektif (DPP Nilai Lain: 11/12 x 12% = 11/100) tanpa floating-point error.
+ * Contoh: (11/12) * 216250 * 0.12 di JS menghasilkan 23787.499999999996 -> 23787,
+ * sedangkan (216250 * 11) / 100 = 23787.5 -> 23788 (sesuai portal INAPROC e-Katalog).
+ * @param {number} dppAmount Nilai DPP (satuan atau subtotal)
+ * @returns {number} Nilai PPN dibulatkan
+ */
+export function calculatePpn11(dppAmount) {
+  const amount = Math.max(0, Number(dppAmount) || 0);
+  return Math.round((amount * 11) / 100);
+}
+
+/**
  * Hitung komponen pajak (DPP, PPN, Total) berdasarkan status PPN
  * @param {number} rawPrice Harga acuan/tayang/target
  * @param {boolean} isExempt True jika Bebas PPN (PBJT Daerah)
@@ -30,10 +42,39 @@ export function calculateItemTax(rawPrice, isExempt = false) {
   // BKP Umum: Formula resmi INAPROC e-Katalog LKPP
   // PPN = (11/12 x DPP) x 12% = 11% Efektif
   const dpp = Math.floor(price / 1.11);
-  const ppn = Math.round((11 / 12) * dpp * 0.12);
+  const ppn = calculatePpn11(dpp);
   const total = dpp + ppn;
 
   return { dpp, ppn, total };
+}
+
+/**
+ * Hitung total harga kesepakatan (termasuk PPN) sesuai kalkulasi portal INAPROC e-Katalog.
+ * Di INAPROC, PPN dihitung dari Subtotal DPP (Harga Produk x Qty), lalu dibulatkan di akhir.
+ * @param {number} dppSatuan Harga produk sebelum pajak per satuan
+ * @param {number} qty Kuantitas
+ * @param {boolean} isExempt True jika Bebas PPN (PBJT Daerah)
+ * @returns {{ subtotalDpp: number, totalPpn: number, grandTotal: number }}
+ */
+export function calculateLineTotalInaproc(dppSatuan, qty = 1, isExempt = false) {
+  const dpp = Math.max(0, Number(dppSatuan) || 0);
+  const q = Math.max(0, Number(qty) || 0);
+  const subtotalDpp = dpp * q;
+
+  if (isExempt) {
+    return {
+      subtotalDpp,
+      totalPpn: 0,
+      grandTotal: Math.round(subtotalDpp),
+    };
+  }
+
+  const totalPpn = calculatePpn11(subtotalDpp);
+  return {
+    subtotalDpp,
+    totalPpn,
+    grandTotal: Math.round(subtotalDpp + totalPpn),
+  };
 }
 
 /**
@@ -179,7 +220,7 @@ export async function validateItemPpnWithAI(item, context = {}) {
       if (data && data.success) {
         const isExempt = data.status_ppn?.toLowerCase().includes('bebas') || data.tarif_ppn_persen === 0;
         const dpp = data.rekomendasi_perhitungan?.harga_sebelum_pajak_dpp ?? (isExempt ? payload.price : Math.floor(payload.price / 1.11));
-        const ppn = data.rekomendasi_perhitungan?.nilai_ppn ?? (isExempt ? 0 : Math.round((11 / 12) * dpp * 0.12));
+        const ppn = data.rekomendasi_perhitungan?.nilai_ppn ?? (isExempt ? 0 : calculatePpn11(dpp));
         const total = dpp + ppn;
 
         return {
