@@ -38,7 +38,14 @@ backend/main
 backend/server
 backend/cmd/server/server
 main
+pbj-api.exe
 *.db
+
+# Lite Mode Local Runtime & Data
+lite-runtime/
+pgdata-lite/
+venv-lite/
+*.pid
 
 # Python & Virtualenv
 venv/

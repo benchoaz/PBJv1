@@ -3,7 +3,11 @@ package main
 import (
 	"log"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"pbj/internal/handlers"
 	"pbj/internal/models"
@@ -293,8 +297,42 @@ func main() {
 		addr = ":" + port
 	}
 
+	var rootHandler http.Handler = mux
+	if frontendDist := os.Getenv("FRONTEND_DIST"); frontendDist != "" {
+		if info, statErr := os.Stat(frontendDist); statErr == nil && info.IsDir() {
+			surveyURLStr := os.Getenv("SURVEY_SERVICE_URL")
+			if surveyURLStr == "" {
+				surveyURLStr = "http://127.0.0.1:3001"
+			}
+			surveyURL, parseErr := url.Parse(surveyURLStr)
+			var surveyProxy *httputil.ReverseProxy
+			if parseErr == nil {
+				surveyProxy = httputil.NewSingleHostReverseProxy(surveyURL)
+			}
+			fileServer := http.FileServer(http.Dir(frontendDist))
+			rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if surveyProxy != nil && (strings.HasPrefix(r.URL.Path, "/api/survey/") || strings.HasPrefix(r.URL.Path, "/screenshots/")) {
+					surveyProxy.ServeHTTP(w, r)
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, "/api/") {
+					mux.ServeHTTP(w, r)
+					return
+				}
+				reqPath := filepath.Clean(r.URL.Path)
+				fullPath := filepath.Join(frontendDist, reqPath)
+				if fi, err := os.Stat(fullPath); err == nil && !fi.IsDir() {
+					fileServer.ServeHTTP(w, r)
+					return
+				}
+				http.ServeFile(w, r, filepath.Join(frontendDist, "index.html"))
+			})
+			log.Printf("Lite mode: serving frontend from %s (survey proxy -> %s)", frontendDist, surveyURLStr)
+		}
+	}
+
 	log.Printf("Server starting on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := http.ListenAndServe(addr, rootHandler); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}
 }
