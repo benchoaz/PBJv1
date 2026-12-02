@@ -44,7 +44,10 @@ if (Test-Path "$RepoDir\.env") {
     }
 }
 
-$pgPort = [int]($envVars["DB_PORT"] | ForEach-Object { if ($_ -match '^\d+$') { $_ } else { "5433" } })
+$pgPort = 5433
+$liteDbUser = "postgres"
+$liteDbPass = "postgres"
+$liteDbName = "pbj"
 $pgRoot = "$RepoDir\lite-runtime\pgsql"
 $pgData = "$RepoDir\pgdata-lite"
 $pidsFile = "$RepoDir\lite-runtime\pids.json"
@@ -98,7 +101,7 @@ if (-not (Wait-TcpPort -Port 3000 -TimeoutSeconds 1)) {
     $env:DPA_PARSER_URL = "http://127.0.0.1:8000"
     $env:JWT_SECRET = $envVars["JWT_SECRET"]
     $env:JWT_EXPIRES_IN = $envVars["JWT_EXPIRES_IN"]
-    $env:DATABASE_URL = "host=127.0.0.1 port=$pgPort user=$($envVars['DB_USER']) password=$($envVars['DB_PASSWORD']) dbname=$($envVars['DB_NAME']) sslmode=disable"
+    $env:DATABASE_URL = "host=127.0.0.1 port=$pgPort user=$liteDbUser password=$liteDbPass dbname=$liteDbName sslmode=disable"
 
     $pApi = Start-Process -FilePath "$RepoDir\pbj-api.exe" `
         -WorkingDirectory "$RepoDir\backend" -WindowStyle Hidden `
