@@ -171,24 +171,59 @@ if ($browserPath) {
 }
 Pop-Location
 
-# 6. Buat Shortcut Desktop
-Write-Host "[6/6] Membuat Shortcut di Desktop..." -ForegroundColor Yellow
-$desktop = [Environment]::GetFolderPath("Desktop")
-$shortcutPath = Join-Path $desktop "Sistem Manajemen PBJ.lnk"
+# 6. Buat Launcher (start & stop) & Shortcut Profesional (Desktop + Start Menu)
+Write-Host "[6/6] Membuat Launcher & Shortcut Aplikasi..." -ForegroundColor Yellow
+
+@(
+    "@echo off",
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0start-pbj-lite.ps1`"",
+    "if errorlevel 1 (",
+    "    echo.",
+    "    echo Gagal menjalankan PBJ Mode Ringan.",
+    "    pause",
+    ")"
+) | Set-Content -Path "$RepoDir\start-pbj-lite.bat" -Encoding ASCII
+
+@(
+    "@echo off",
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^",
+    "  `"`$dir = '%~dp0'; `$dir = `$dir.TrimEnd('\');`" ^",
+    "  `"`$pidsFile = Join-Path `$dir 'lite-runtime\pids.json';`" ^",
+    "  `"if (Test-Path `$pidsFile) { `$p = Get-Content `$pidsFile | ConvertFrom-Json; `$p.PSObject.Properties | ForEach-Object { Stop-Process -Id `$_.Value -Force -ErrorAction SilentlyContinue }; Remove-Item `$pidsFile -Force -ErrorAction SilentlyContinue };`" ^",
+    "  `"`$pgCtl = Join-Path `$dir 'lite-runtime\pgsql\bin\pg_ctl.exe'; `$pgData = Join-Path `$dir 'pgdata-lite';`" ^",
+    "  `"if ((Test-Path `$pgCtl) -and (Test-Path `$pgData)) { & `$pgCtl -D `$pgData stop -m fast | Out-Null };`" ^",
+    "  `"Write-Host 'Semua layanan PBJ Mode Ringan telah dihentikan.' -ForegroundColor Green;`"",
+    "pause"
+) | Set-Content -Path "$RepoDir\stop-pbj-lite.bat" -Encoding ASCII
+
 $wsh = New-Object -ComObject WScript.Shell
-$sc = $wsh.CreateShortcut($shortcutPath)
-$sc.TargetPath = "$RepoDir\start-pbj-lite.bat"
-$sc.WorkingDirectory = $RepoDir
-if (Test-Path "$RepoDir\pbj.ico") {
-    $sc.IconLocation = "$RepoDir\pbj.ico"
+$iconFile = if (Test-Path "$RepoDir\pbj.ico") { "$RepoDir\pbj.ico" } else { $null }
+
+function New-AppShortcut {
+    param([string]$ShortcutPath, [string]$TargetPath, [string]$Description)
+    $sc = $wsh.CreateShortcut($ShortcutPath)
+    $sc.TargetPath = $TargetPath
+    $sc.WorkingDirectory = $RepoDir
+    if ($iconFile) { $sc.IconLocation = $iconFile }
+    $sc.Description = $Description
+    $sc.Save()
 }
-$sc.Description = "Sistem Manajemen PBJ (Mode Ringan)"
-$sc.Save()
+
+# Shortcut Desktop
+$desktop = [Environment]::GetFolderPath("Desktop")
+New-AppShortcut -ShortcutPath (Join-Path $desktop "Sistem Manajemen PBJ.lnk") -TargetPath "$RepoDir\start-pbj-lite.bat" -Description "Jalankan Sistem Manajemen PBJ"
+
+# Shortcut Start Menu (Start & Stop)
+$startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Sistem Manajemen PBJ"
+New-Item -ItemType Directory -Force -Path $startMenuDir | Out-Null
+New-AppShortcut -ShortcutPath (Join-Path $startMenuDir "Sistem Manajemen PBJ.lnk") -TargetPath "$RepoDir\start-pbj-lite.bat" -Description "Jalankan Sistem Manajemen PBJ"
+New-AppShortcut -ShortcutPath (Join-Path $startMenuDir "Hentikan Sistem PBJ.lnk") -TargetPath "$RepoDir\stop-pbj-lite.bat" -Description "Hentikan Layanan Background Sistem Manajemen PBJ"
 
 Write-Host ""
 Write-Host "=========================================================" -ForegroundColor Green
 Write-Host "   INSTALASI SELESAI!" -ForegroundColor Green
-Write-Host "   Shortcut 'Sistem Manajemen PBJ' sudah ada di Desktop." -ForegroundColor Green
+Write-Host "   Launcher 'start-pbj-lite.bat' & Shortcut Desktop siap." -ForegroundColor Green
+Write-Host "   Menu Start > Sistem Manajemen PBJ juga tersedia." -ForegroundColor Green
 Write-Host "=========================================================" -ForegroundColor Green
 Write-Host ""
 $launch = Read-Host "Jalankan aplikasi sekarang? (Y/n)"

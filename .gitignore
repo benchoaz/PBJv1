@@ -45,6 +45,8 @@ pbj-api.exe
 lite-runtime/
 pgdata-lite/
 venv-lite/
+start-pbj-lite.bat
+stop-pbj-lite.bat
 *.pid
 
 # Python & Virtualenv
