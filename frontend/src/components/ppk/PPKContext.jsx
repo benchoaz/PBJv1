@@ -12,14 +12,14 @@ export function PPKProvider({ children }) {
   const { user: currentUser } = useAuth();
   
   // -- State declarations from ProcurementPreparation --
-  const [docSettings, setDocSettings] = useState(() => {
-    const saved = localStorage.getItem('pbj_doc_settings');
-    const defaultSettings = {
+  const buildDefaultDocSettings = (u, activeDeptName) => {
+    const deptName = activeDeptName || String(u?.department || '').split(',')[0].trim();
+    return {
       showKop: true,
       logoType: 'pemda',
-      namaPemda: currentUser?.perangkatDaerah || 'PEMERINTAH KABUPATEN PROBOLINGGO',
-      namaInstansi: currentUser?.department ? currentUser.department.toUpperCase() : 'PENGADAAN BARANG/JASA',
-      alamatLengkap: 'Jl. Jenderal Ahmad Yani No. 23 Probolinggo – Probolinggo - 67219. Laman: https://probolinggokab.go.id',
+      namaPemda: (u?.perangkatDaerah || 'PEMERINTAH DAERAH KABUPATEN PROBOLINGGO').toUpperCase(),
+      namaInstansi: deptName ? deptName.toUpperCase() : 'PENGADAAN BARANG/JASA',
+      alamatLengkap: 'Alamat kantor OPD belum diatur — silakan lengkapi di menu Template Surat > Kop & Margin',
       paperSize: 'A4',
       marginTop: 20,
       marginBottom: 25,
@@ -28,29 +28,23 @@ export function PPKProvider({ children }) {
       fontFamily: 'Arial',
       fontSize: '12pt',
       lineHeight: '1.15',
-      formatNomorSurat: '027/{nomor}/DKUPP/2026',
+      formatNomorSurat: `027/{nomor}/PBJ/${new Date().getFullYear()}`,
       customLogo: null
     };
-    if (saved) {
+  };
+
+  const [docSettings, setDocSettings] = useState(() => {
+    const defaultSettings = buildDefaultDocSettings(currentUser);
+    const saved = localStorage.getItem('pbj_doc_settings');
+    const savedSatker = localStorage.getItem('pbj_doc_settings_satker');
+    const initSatker = localStorage.getItem('pbj_satker_id') || String(currentUser?.idSatker || '').split(',')[0].trim();
+    if (saved && savedSatker && savedSatker === initSatker) {
       const parsed = JSON.parse(saved);
-      if (parsed.marginTop === 15 && parsed.marginLeft === 25 && parsed.marginBottom === 20 && parsed.marginRight === 20) {
-        parsed.marginTop = 40; parsed.marginLeft = 40; parsed.marginBottom = 30; parsed.marginRight = 20;
-        localStorage.setItem('pbj_doc_settings', JSON.stringify(parsed));
-      }
       parsed.showKop = true;
-      
-      // Auto-correct DKUPP typo to KEC.BESUK if current user is from Kecamatan Besuk
-      if ((currentUser?.department || '').toLowerCase().includes('besuk') && parsed.formatNomorSurat?.includes('DKUPP')) {
-        parsed.formatNomorSurat = parsed.formatNomorSurat.replace('DKUPP', 'KEC.BESUK');
-        localStorage.setItem('pbj_doc_settings', JSON.stringify(parsed));
-      }
-      
-      // Fallback for empty strings (so that we don't render blank text if user saved empty strings)
       const finalSettings = { ...defaultSettings, ...parsed };
       if (!finalSettings.namaPemda?.trim()) finalSettings.namaPemda = defaultSettings.namaPemda;
       if (!finalSettings.namaInstansi?.trim()) finalSettings.namaInstansi = defaultSettings.namaInstansi;
       if (!finalSettings.alamatLengkap?.trim()) finalSettings.alamatLengkap = defaultSettings.alamatLengkap;
-      
       return finalSettings;
     }
     return defaultSettings;
@@ -59,25 +53,42 @@ export function PPKProvider({ children }) {
   const [step, setStep] = useState(() => parseInt(localStorage.getItem('pbj_step') || '1'));
   const [dpaName, setDpaName] = useState(() => localStorage.getItem('pbj_dpa_name') || null);
   
-  // Use same fallback logic as TemplateSuratManager (auto-correct typo 67881 to 67081)
+  // Parse multi-satker (comma-separated) into [{ id, name }]
+  const parseAvailableSatkers = (u) => {
+    const rawIds = String(u?.idSatker || '').split(',').map(s => s.trim()).filter(Boolean);
+    const rawNames = String(u?.department || '').split(',').map(s => s.trim()).filter(Boolean);
+    return rawIds.map((rawId, idx) => {
+      const id = rawId === '67881' ? '67081' : rawId;
+      return {
+        id,
+        name: rawNames[idx] || rawNames[0] || `Satker #${id}`
+      };
+    });
+  };
+
+  const availableSatkers = parseAvailableSatkers(currentUser);
+
   const getEffectiveSatkerId = (u) => {
-    let id = u?.idSatker || (u?.department ? u.department.replace(/\s+/g, '_').toLowerCase() : '67081');
-    if (id === '67881') id = '67081';
-    return id;
+    const list = parseAvailableSatkers(u);
+    if (list.length > 0) return list[0].id;
+    return '67081';
   };
   const [satkerId, setSatkerId] = useState(() => {
     let saved = localStorage.getItem('pbj_satker_id');
     if (saved === '67881') saved = '67081';
-    return saved || getEffectiveSatkerId(currentUser);
+    if (saved && !saved.includes(',')) return saved;
+    return getEffectiveSatkerId(currentUser);
   });
 
-  // Auto-update satkerId when currentUser becomes available
+  // Auto-update satkerId when currentUser changes; allow switching within availableSatkers
   useEffect(() => {
     if (currentUser) {
-      const effId = getEffectiveSatkerId(currentUser);
-      if (effId !== satkerId) {
-        setSatkerId(effId);
-        localStorage.setItem('pbj_satker_id', effId);
+      const list = parseAvailableSatkers(currentUser);
+      const allowedIds = list.map(s => s.id);
+      if (allowedIds.length > 0 && !allowedIds.includes(satkerId)) {
+        const nextId = allowedIds[0];
+        setSatkerId(nextId);
+        localStorage.setItem('pbj_satker_id', nextId);
       }
     }
   }, [currentUser]);
@@ -185,16 +196,27 @@ export function PPKProvider({ children }) {
   // Sync settings from backend for cross-device persistence
   useEffect(() => {
     if (!satkerId) return;
+    const activeSatkerObj = availableSatkers.find(s => s.id === satkerId);
+    const defaults = buildDefaultDocSettings(currentUser, activeSatkerObj?.name);
     const fetchBackendSettings = async () => {
       try {
+        let loadedDoc = false;
         const resDoc = await fetch(`/api/settings/doc_settings_satker_${satkerId}`);
         if (resDoc.ok) {
           const data = await resDoc.json();
           if (data && data.value) {
             const parsed = JSON.parse(data.value);
-            setDocSettings(prev => ({ ...prev, ...parsed }));
-            localStorage.setItem('pbj_doc_settings', data.value);
+            const merged = { ...defaults, ...parsed, showKop: true };
+            setDocSettings(merged);
+            localStorage.setItem('pbj_doc_settings', JSON.stringify(merged));
+            localStorage.setItem('pbj_doc_settings_satker', satkerId);
+            loadedDoc = true;
           }
+        }
+        if (!loadedDoc) {
+          setDocSettings(defaults);
+          localStorage.setItem('pbj_doc_settings', JSON.stringify(defaults));
+          localStorage.setItem('pbj_doc_settings_satker', satkerId);
         }
         
         const resTpl = await fetch(`/api/settings/templates_satker_${satkerId}`);
@@ -204,6 +226,7 @@ export function PPKProvider({ children }) {
             const parsed = JSON.parse(data.value);
             if (Array.isArray(parsed) && parsed.length > 0) {
               localStorage.setItem('pbj_templates', data.value);
+              localStorage.setItem('pbj_templates_satker', satkerId);
             }
           }
         }
@@ -232,7 +255,17 @@ export function PPKProvider({ children }) {
   useEffect(() => { localStorage.setItem('pbj_status', status); }, [status]);
   useEffect(() => { localStorage.setItem('pbj_step', step.toString()); }, [step]);
   useEffect(() => { if (dpaName) localStorage.setItem('pbj_dpa_name', dpaName); else localStorage.removeItem('pbj_dpa_name'); }, [dpaName]);
-  useEffect(() => { if (currentUser) { const id = currentUser.idSatker || '67081'; setSatkerId(id); localStorage.setItem('pbj_satker_id', id); } }, [currentUser?.idSatker]);
+  useEffect(() => {
+    if (satkerId) {
+      localStorage.setItem('pbj_satker_id', satkerId);
+      const cachedSatker = localStorage.getItem('pbj_sirup_packages_satker');
+      if (cachedSatker && cachedSatker !== satkerId) {
+        setSirupPackagesState([]);
+        localStorage.removeItem('pbj_sirup_packages');
+      }
+      localStorage.setItem('pbj_sirup_packages_satker', satkerId);
+    }
+  }, [satkerId]);
   useEffect(() => { localStorage.setItem('pbj_doc_settings', JSON.stringify(docSettings)); }, [docSettings]);
   useEffect(() => { localStorage.setItem('pbj_scraped_data', JSON.stringify(scrapedData)); }, [scrapedData]);
   useEffect(() => { if (selectedPack) localStorage.setItem('pbj_selected_pack', JSON.stringify(selectedPack)); else localStorage.removeItem('pbj_selected_pack'); }, [selectedPack]);
@@ -868,6 +901,7 @@ export function PPKProvider({ children }) {
     step, setStep,
     dpaName, setDpaName,
     satkerId, setSatkerId,
+    availableSatkers,
     scrapedData, setScrapedData,
     selectedPack, setSelectedPack,
     detailModalPack, setDetailModalPack,

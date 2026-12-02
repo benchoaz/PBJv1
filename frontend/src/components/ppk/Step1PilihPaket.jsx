@@ -10,6 +10,7 @@ export default function Step1PilihPaket() {
     step, setStep,
     dpaName, setDpaName,
     satkerId, setSatkerId,
+    availableSatkers,
     scrapedData, setScrapedData,
     selectedPack, setSelectedPack,
     detailModalPack, setDetailModalPack,
@@ -66,6 +67,8 @@ export default function Step1PilihPaket() {
           setSirupPackages(mapped);
           setSirupFromDB(true);
         } else {
+          setSirupPackages([]);
+          setSirupFromDB(false);
           window.__lastMappedLength = "data.success is " + data.success + ", length is " + (data.packages?.length);
         }
       } catch (e) {
@@ -93,7 +96,12 @@ export default function Step1PilihPaket() {
     setSirupSyncNotif(null);
     try {
       const t = new Date().getTime();
-      const res = await fetch(`/api/sirup/satker/${idSatker}?tahun=${new Date().getFullYear()}&_t=${t}`);
+      const res = await fetch(`/api/sirup/satker/${idSatker}?tahun=${new Date().getFullYear()}&_t=${t}`, {
+        headers: {
+          'X-User-Satker': currentUser?.idSatker || idSatker || '',
+          'X-User-Role': currentUser?.role || ''
+        }
+      });
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
         throw new Error(errText.trim() || `Server backend / proxy SIRUP tidak tersedia (HTTP ${res.status}). Silakan jalankan backend atau input paket secara manual.`);
@@ -252,9 +260,23 @@ export default function Step1PilihPaket() {
                   <span className="truncate pr-2 text-indigo-700 font-bold">{currentUser?.perangkatDaerah}</span>
                   <span className="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded text-[10px] whitespace-nowrap shadow-sm border border-indigo-200">ID Satker: {satkerId}</span>
                 </div>
-                <div className="text-[10px] text-slate-500 truncate">
-                  {currentUser?.department}
-                </div>
+                {availableSatkers && availableSatkers.length > 1 ? (
+                  <select
+                    value={satkerId}
+                    onChange={(e) => setSatkerId(e.target.value)}
+                    className="mt-1 w-full bg-white border border-indigo-200 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-700 focus:border-indigo-400 outline-none"
+                  >
+                    {availableSatkers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} (ID: {s.id})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="text-[10px] text-slate-500 truncate">
+                    {availableSatkers?.[0]?.name || currentUser?.department}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -311,10 +333,12 @@ export default function Step1PilihPaket() {
                       }
                       
                       setIsFetchingSirup(true);
-                      const uploadRes = await fetch(`/api/sirup/satker/${satkerId}?tahun=2026`, {
+                      const uploadRes = await fetch(`/api/sirup/satker/${satkerId}?tahun=${new Date().getFullYear()}`, {
                         method: 'POST',
                         headers: {
-                          'Content-Type': 'application/json'
+                          'Content-Type': 'application/json',
+                          'X-User-Satker': currentUser?.idSatker || satkerId || '',
+                          'X-User-Role': currentUser?.role || ''
                         },
                         body: JSON.stringify(json)
                       });
@@ -387,7 +411,7 @@ export default function Step1PilihPaket() {
               <li>
                 Buka link resmi LKPP ini di tab baru:{" "}
                 <a 
-                  href={`https://sirup.inaproc.id/sirup/datatablectr/dataruppenyediasatker?tahun=2026&idSatker=${satkerId}&sEcho=1&iColumns=7&iDisplayStart=0&iDisplayLength=2000`} 
+                  href={`https://sirup.inaproc.id/sirup/datatablectr/dataruppenyediasatker?tahun=${new Date().getFullYear()}&idSatker=${satkerId}&sEcho=1&iColumns=7&iDisplayStart=0&iDisplayLength=2000`} 
                   target="_blank" 
                   rel="noopener noreferrer"
                   className="text-indigo-600 font-semibold underline hover:text-indigo-800"

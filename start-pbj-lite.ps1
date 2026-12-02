@@ -1,3 +1,7 @@
+param(
+    [switch]$Minimal
+)
+
 $ErrorActionPreference = "Stop"
 $Host.UI.RawUI.WindowTitle = "PBJ System - Launcher Mode Ringan"
 $RepoDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -69,33 +73,40 @@ if (-not (Wait-TcpPort -Port $pgPort -TimeoutSeconds 1)) {
     }
 }
 
-# 2. Start DPA Parser (Python ringan)
-Write-Host "[2/4] Menyalakan DPA Parser (port 8000)..." -ForegroundColor Yellow
-if (-not (Wait-TcpPort -Port 8000 -TimeoutSeconds 1)) {
-    $pyExe = "$RepoDir\venv-lite\Scripts\python.exe"
-    $pDpa = Start-Process -FilePath $pyExe -ArgumentList "-m uvicorn main:app --host 127.0.0.1 --port 8000" `
-        -WorkingDirectory "$RepoDir\dpa-parser" -WindowStyle Hidden `
-        -RedirectStandardOutput "$RepoDir\logs\dpa-parser.log" -RedirectStandardError "$RepoDir\logs\dpa-parser.err.log" -PassThru
-    $pids["dpaParser"] = $pDpa.Id
+# 2. Start DPA Parser (Python ringan, single worker hemat RAM)
+if (-not $Minimal) {
+    Write-Host "[2/4] Menyalakan DPA Parser (port 8000)..." -ForegroundColor Yellow
+    if (-not (Wait-TcpPort -Port 8000 -TimeoutSeconds 1)) {
+        $pyExe = "$RepoDir\venv-lite\Scripts\python.exe"
+        $pDpa = Start-Process -FilePath $pyExe -ArgumentList "-m uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1 --limit-concurrency 10" `
+            -WorkingDirectory "$RepoDir\dpa-parser" -WindowStyle Hidden `
+            -RedirectStandardOutput "$RepoDir\logs\dpa-parser.log" -RedirectStandardError "$RepoDir\logs\dpa-parser.err.log" -PassThru
+        $pids["dpaParser"] = $pDpa.Id
+    }
+
+    # 3. Start Survey Service (Node hemat RAM + Edge/Chrome Windows)
+    Write-Host "[3/4] Menyalakan Survey Service (port 3001)..." -ForegroundColor Yellow
+    if (-not (Wait-TcpPort -Port 3001 -TimeoutSeconds 1)) {
+        $browserExe = Find-WindowsBrowser
+        if ($browserExe) { $env:PUPPETEER_EXECUTABLE_PATH = $browserExe }
+        $env:PORT = "3001"
+        $env:NODE_OPTIONS = "--max-old-space-size=384"
+        $env:SCREENSHOT_DIR = "$RepoDir\frontend\public\screenshots"
+        $pSurvey = Start-Process -FilePath "node" -ArgumentList "server.js" `
+            -WorkingDirectory "$RepoDir\survey-service" -WindowStyle Hidden `
+            -RedirectStandardOutput "$RepoDir\logs\survey-service.log" -RedirectStandardError "$RepoDir\logs\survey-service.err.log" -PassThru
+        $pids["surveyService"] = $pSurvey.Id
+    }
+} else {
+    Write-Host "[2-3/4] Mode Minimal aktif: DPA Parser & Survey Service dilewati (hemat RAM)." -ForegroundColor DarkYellow
 }
 
-# 3. Start Survey Service (Node + Edge/Chrome Windows)
-Write-Host "[3/4] Menyalakan Survey Service (port 3001)..." -ForegroundColor Yellow
-if (-not (Wait-TcpPort -Port 3001 -TimeoutSeconds 1)) {
-    $browserExe = Find-WindowsBrowser
-    if ($browserExe) { $env:PUPPETEER_EXECUTABLE_PATH = $browserExe }
-    $env:PORT = "3001"
-    $env:SCREENSHOT_DIR = "$RepoDir\frontend\public\screenshots"
-    $pSurvey = Start-Process -FilePath "node" -ArgumentList "server.js" `
-        -WorkingDirectory "$RepoDir\survey-service" -WindowStyle Hidden `
-        -RedirectStandardOutput "$RepoDir\logs\survey-service.log" -RedirectStandardError "$RepoDir\logs\survey-service.err.log" -PassThru
-    $pids["surveyService"] = $pSurvey.Id
-}
-
-# 4. Start Go Backend + Static Frontend (port 3000)
+# 4. Start Go Backend + Static Frontend (port 3000, batas memori Go 256MB)
 Write-Host "[4/4] Menyalakan Server PBJ Utama (port 3000)..." -ForegroundColor Yellow
 if (-not (Wait-TcpPort -Port 3000 -TimeoutSeconds 1)) {
     $env:PORT = "3000"
+    $env:GOMEMLIMIT = "256MiB"
+    $env:GOGC = "50"
     $env:FRONTEND_DIST = "$RepoDir\frontend\dist"
     $env:SURVEY_SERVICE_URL = "http://127.0.0.1:3001"
     $env:DPA_PARSER_URL = "http://127.0.0.1:8000"

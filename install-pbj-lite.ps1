@@ -1,5 +1,6 @@
 param(
-    [string]$RepoDir = (Split-Path -Parent $MyInvocation.MyCommand.Path)
+    [string]$RepoDir = (Split-Path -Parent $MyInvocation.MyCommand.Path),
+    [switch]$SkipBuildIfPresent
 )
 
 $ErrorActionPreference = "Stop"
@@ -90,14 +91,22 @@ if (-not (Test-Path "$pgRoot\bin\pg_ctl.exe")) {
     $pgZip = "$RepoDir\lite-runtime\pgsql.zip"
     $pgUrl = "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip"
     Write-Host "  Mengunduh PostgreSQL 17 Portable (~250 MB)..." -ForegroundColor DarkYellow
-    Invoke-WebRequest -Uri $pgUrl -OutFile $pgZip -UseBasicParsing
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -L --retry 3 --progress-bar -o $pgZip $pgUrl
+    } else {
+        Invoke-WebRequest -Uri $pgUrl -OutFile $pgZip -UseBasicParsing
+    }
     Write-Host "  Mengekstrak PostgreSQL Portable..." -ForegroundColor DarkYellow
     Expand-Archive -Path $pgZip -DestinationPath "$RepoDir\lite-runtime" -Force
     Remove-Item $pgZip -Force -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path "$pgData\PG_VERSION")) {
-    Write-Host "  Menginisialisasi database pgdata-lite..." -ForegroundColor DarkYellow
+    Write-Host "  Menginisialisasi database pgdata-lite (tuning hemat RAM)..." -ForegroundColor DarkYellow
     & "$pgRoot\bin\initdb.exe" -D $pgData -U postgres -A trust -E UTF8 --locale=C | Out-Null
+    $pgConf = Join-Path $pgData "postgresql.conf"
+    if (Test-Path $pgConf) {
+        Add-Content -Path $pgConf -Value "`n# Low-spec RAM tuning`nshared_buffers = 64MB`nwork_mem = 2MB`nmaintenance_work_mem = 32MB`neffective_cache_size = 128MB`nmax_connections = 30`n"
+    }
 }
 Write-Host "  [OK] PostgreSQL Portable siap." -ForegroundColor Green
 
@@ -116,19 +125,29 @@ if ($dbExists -ne "1") {
     Write-Host "  [OK] Database 'pbj' sudah ada." -ForegroundColor Green
 }
 
-# 4. Build Frontend & Backend Go
+# 4. Build Frontend & Backend Go (hemat RAM dengan NODE_OPTIONS & opsi skip)
 Write-Host "[4/6] Membangun Frontend & Backend Go (pbj-api.exe)..." -ForegroundColor Yellow
-Push-Location "$RepoDir\frontend"
-if (-not (Test-Path "node_modules")) {
-    npm install --no-audit --no-fund
+if ($SkipBuildIfPresent -and (Test-Path "$RepoDir\frontend\dist\index.html")) {
+    Write-Host "  [SKIP] frontend\dist sudah tersedia." -ForegroundColor Green
+} else {
+    Push-Location "$RepoDir\frontend"
+    if (-not (Test-Path "node_modules")) {
+        npm install --no-audit --no-fund
+    }
+    $env:NODE_OPTIONS = "--max-old-space-size=1536"
+    npm run build
+    Remove-Item Env:\NODE_OPTIONS -ErrorAction SilentlyContinue
+    Pop-Location
 }
-npm run build
-Pop-Location
 
-Push-Location "$RepoDir\backend"
-go build -o "$RepoDir\pbj-api.exe" ./cmd/server
-Pop-Location
-Write-Host "  [OK] Frontend dist & pbj-api.exe selesai dibangun." -ForegroundColor Green
+if ($SkipBuildIfPresent -and (Test-Path "$RepoDir\pbj-api.exe")) {
+    Write-Host "  [SKIP] pbj-api.exe sudah tersedia." -ForegroundColor Green
+} else {
+    Push-Location "$RepoDir\backend"
+    go build -ldflags="-s -w" -o "$RepoDir\pbj-api.exe" ./cmd/server
+    Pop-Location
+}
+Write-Host "  [OK] Frontend dist & pbj-api.exe selesai disiapkan." -ForegroundColor Green
 
 # 5. Siapkan Python DPA Parser (Mode Ringan tanpa PaddleOCR) & Survey Service
 Write-Host "[5/6] Menyiapkan DPA Parser (Ringan) & Survey Service..." -ForegroundColor Yellow
@@ -136,19 +155,19 @@ $venvDir = "$RepoDir\venv-lite"
 if (-not (Test-Path "$venvDir\Scripts\python.exe")) {
     python -m venv $venvDir
 }
-& "$venvDir\Scripts\pip.exe" install --upgrade pip --quiet
-& "$venvDir\Scripts\pip.exe" install -r "$RepoDir\dpa-parser\requirements-lite.txt" --quiet
+& "$venvDir\Scripts\pip.exe" install --no-cache-dir --upgrade pip --quiet
+& "$venvDir\Scripts\pip.exe" install --no-cache-dir -r "$RepoDir\dpa-parser\requirements-lite.txt" --quiet
 
 $browserPath = Find-WindowsBrowser
 Push-Location "$RepoDir\survey-service"
 if ($browserPath) {
     Write-Host "  [OK] Menggunakan browser Windows: $browserPath" -ForegroundColor Green
     $env:PUPPETEER_SKIP_DOWNLOAD = "true"
-    npm install --no-audit --no-fund
+    npm install --omit=dev --no-audit --no-fund
 } else {
     Write-Host "  [INFO] Edge/Chrome tidak ditemukan, mengunduh Chromium Puppeteer..." -ForegroundColor DarkYellow
     Remove-Item Env:\PUPPETEER_SKIP_DOWNLOAD -ErrorAction SilentlyContinue
-    npm install --no-audit --no-fund
+    npm install --omit=dev --no-audit --no-fund
 }
 Pop-Location
 

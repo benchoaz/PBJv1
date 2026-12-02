@@ -32,7 +32,7 @@ export const DEFAULT_DEMO_USERS = [
     role: 'PP',
     perangkatDaerah: 'Pemerintah Daerah Kabupaten Probolinggo',
     department: 'Kecamatan Kraksaan',
-    idSatker: '67082',
+    idSatker: '67076',
     password: 'admin',
     isActive: true,
     inactiveReason: '',

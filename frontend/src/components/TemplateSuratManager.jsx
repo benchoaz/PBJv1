@@ -470,8 +470,81 @@ const LogoGarudaPlaceholder = () => (
   </svg>
 );
 
+// Database Nomenklatur & Alamat Resmi Satker Kabupaten Probolinggo
+const SATKER_DATABASE = {
+  "Dinas Koperasi, Usaha Mikro, Perdagangan dan Perindustrian": {
+    singkatan: "DKUPP",
+    alamat: "Jl. Jenderal Ahmad Yani No. 23 Probolinggo – Probolinggo - 67219. Laman: https://probolinggokab.go.id, Pos-el: dkuppkabprobolinggo@gmail.com"
+  },
+  "Bagian Pengadaan Barang dan Jasa (BPBJ)": {
+    singkatan: "BPBJ",
+    alamat: "Gedung Sekretariat Daerah Lt. 2, Jl. Raya Dringu No. 81, Probolinggo. Telp: (0335) 422118, Email: bpbj@probolinggokab.go.id, Kode Pos: 67271"
+  },
+  "Dinas Kesehatan": {
+    singkatan: "DINKES",
+    alamat: "Jl. Raya Dringu No. 90, Dringu, Probolinggo. Telp: (0335) 421234, Email: dinkes@probolinggokab.go.id, Kode Pos: 67271"
+  },
+  "Dinas Pekerjaan Umum & Penataan Ruang (PUPR)": {
+    singkatan: "DPUPR",
+    alamat: "Jl. Raya Dringu No. 85, Dringu, Probolinggo. Telp: (0335) 425678, Email: dpupr@probolinggokab.go.id, Kode Pos: 67271"
+  },
+  "Dinas Pendidikan dan Kebudayaan": {
+    singkatan: "DISPENDIKBUD",
+    alamat: "Jl. Raya Dringu No. 88, Dringu, Probolinggo. Telp: (0335) 423344, Email: dispendik@probolinggokab.go.id, Kode Pos: 67271"
+  },
+  "Dinas Lingkungan Hidup (DLH)": {
+    singkatan: "DLH",
+    alamat: "Jl. Raya Dringu No. 102, Dringu, Probolinggo. Telp: (0335) 424455, Email: dlh@probolinggokab.go.id, Kode Pos: 67271"
+  },
+  "RSUD Waluyo Jati Kraksaan (BLU)": {
+    singkatan: "RSUD-WJ",
+    alamat: "Jl. Dr. Soetomo No. 1, Kraksaan, Probolinggo. Telp: (0335) 841118, Email: rsudwaluyojati@probolinggokab.go.id, Kode Pos: 67282"
+  },
+  "Kecamatan Besuk": {
+    singkatan: "KEC-BESUK",
+    alamat: "Jl. Raya Besuk No. 37, Besuk Kidul, Probolinggo, Email: kecamatanbesuk317@gmail.com, Kode Pos: 67283"
+  },
+  "Kecamatan Kraksaan": {
+    singkatan: "KEC-KRAKSAAN",
+    alamat: "Jl. Raya Panglima Sudirman No. 12, Kraksaan, Probolinggo. Telp: (0335) 841234, Email: kec.kraksaan@probolinggokab.go.id, Kode Pos: 67282"
+  }
+};
+
+function getEffectiveSatkerId(u) {
+  const savedActive = localStorage.getItem('pbj_satker_id');
+  const rawIds = String(u?.idSatker || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (savedActive && rawIds.includes(savedActive)) return savedActive;
+  if (rawIds.length > 0) return rawIds[0] === '67881' ? '67081' : rawIds[0];
+  return u?.department ? u.department.replace(/\s+/g, '_').toLowerCase() : '67081';
+}
+
+function buildDefaultDocSettings(u) {
+  const deptName = String(u?.department || '').split(',')[0].trim();
+  const matched = SATKER_DATABASE[deptName];
+  const singkatan = matched?.singkatan || 'PBJ';
+  const tahun = new Date().getFullYear();
+  return {
+    showKop: true,
+    logoType: 'pemda',
+    namaPemda: (u?.perangkatDaerah || 'PEMERINTAH DAERAH KABUPATEN PROBOLINGGO').toUpperCase(),
+    namaInstansi: deptName ? deptName.toUpperCase() : 'PENGADAAN BARANG/JASA',
+    alamatLengkap: matched?.alamat || 'Alamat kantor OPD belum diatur — silakan lengkapi di tab Kop & Margin',
+    paperSize: 'A4',
+    marginTop: 20,
+    marginBottom: 25,
+    marginLeft: 30,
+    marginRight: 20,
+    fontFamily: 'Arial',
+    fontSize: '12pt',
+    lineHeight: '1.15',
+    formatNomorSurat: `027/{nomor}/${singkatan}/${tahun}`,
+    customLogo: null
+  };
+}
+
 export default function TemplateSuratManager() {
   const { user } = useAuth();
+  const effectiveSatkerId = getEffectiveSatkerId(user);
 
   // Domain kewenangan edit berdasarkan peran
   const ROLE_TEMPLATE_DOMAIN = {
@@ -489,7 +562,8 @@ export default function TemplateSuratManager() {
 
   const [templates, setTemplates] = useState(() => {
     const saved = localStorage.getItem('pbj_templates');
-    if (saved) {
+    const savedSatker = localStorage.getItem('pbj_templates_satker');
+    if (saved && savedSatker === effectiveSatkerId) {
       try { 
         let parsed = JSON.parse(saved);
         // Force update TPL-006 templates and TPL-001 (ID RUP) to new structure
@@ -517,25 +591,10 @@ export default function TemplateSuratManager() {
   });
 
   const [docSettings, setDocSettings] = useState(() => {
+    const defaultSettings = buildDefaultDocSettings(user);
     const saved = localStorage.getItem('pbj_doc_settings');
-    const defaultSettings = {
-      showKop: true,
-      logoType: 'pemda', // 'pemda' (Probolinggo), 'garuda' (Nasional), 'custom' (Unggah)
-      namaPemda: user?.perangkatDaerah || 'PEMERINTAH KABUPATEN PROBOLINGGO',
-      namaInstansi: user?.department ? user.department.toUpperCase() : 'PENGADAAN BARANG/JASA',
-      alamatLengkap: 'Jl. Jenderal Ahmad Yani No. 23 Probolinggo – Probolinggo - 67219. Laman: https://probolinggokab.go.id',
-      paperSize: 'A4',
-      marginTop: 20,      // 20 mm (2 cm) Permendagri 1/2023
-      marginBottom: 25,   // 25 mm (2.5 cm) Permendagri 1/2023
-      marginLeft: 30,     // 30 mm (3 cm) Permendagri 1/2023
-      marginRight: 20,    // 20 mm (2 cm) Permendagri 1/2023
-      fontFamily: 'Arial', // Arial (Permendagri 1/2023)
-      fontSize: '12pt',    
-      lineHeight: '1.15',  // 1.15 (Permendagri 1/2023)
-      formatNomorSurat: '027/{nomor}/DKUPP/2026',
-      customLogo: null
-    };
-    if (saved) {
+    const savedSatker = localStorage.getItem('pbj_doc_settings_satker');
+    if (saved && savedSatker === effectiveSatkerId) {
       const parsed = JSON.parse(saved);
       parsed.showKop = true; // FORCE SHOW KOP SURAT
       return { ...defaultSettings, ...parsed };
@@ -646,64 +705,32 @@ export default function TemplateSuratManager() {
       .catch(err => console.error('Failed to load active packages:', err));
   }, []);
 
-  // Database Nomenklatur & Alamat Resmi Satker Kabupaten Probolinggo
-  const SATKER_DATABASE = {
-    "Dinas Koperasi, Usaha Mikro, Perdagangan dan Perindustrian": {
-      singkatan: "DKUPP",
-      alamat: "Jl. Jenderal Ahmad Yani No. 23 Probolinggo – Probolinggo - 67219. Laman: https://probolinggokab.go.id, Pos-el: dkuppkabprobolinggo@gmail.com"
-    },
-    "Bagian Pengadaan Barang dan Jasa (BPBJ)": {
-      singkatan: "BPBJ",
-      alamat: "Gedung Sekretariat Daerah Lt. 2, Jl. Raya Dringu No. 81, Probolinggo. Telp: (0335) 422118, Email: bpbj@probolinggokab.go.id, Kode Pos: 67271"
-    },
-    "Dinas Kesehatan": {
-      singkatan: "DINKES",
-      alamat: "Jl. Raya Dringu No. 90, Dringu, Probolinggo. Telp: (0335) 421234, Email: dinkes@probolinggokab.go.id, Kode Pos: 67271"
-    },
-    "Dinas Pekerjaan Umum & Penataan Ruang (PUPR)": {
-      singkatan: "DPUPR",
-      alamat: "Jl. Raya Dringu No. 85, Dringu, Probolinggo. Telp: (0335) 425678, Email: dpupr@probolinggokab.go.id, Kode Pos: 67271"
-    },
-    "Dinas Pendidikan dan Kebudayaan": {
-      singkatan: "DISPENDIKBUD",
-      alamat: "Jl. Raya Dringu No. 88, Dringu, Probolinggo. Telp: (0335) 423344, Email: dispendik@probolinggokab.go.id, Kode Pos: 67271"
-    },
-    "Dinas Lingkungan Hidup (DLH)": {
-      singkatan: "DLH",
-      alamat: "Jl. Raya Dringu No. 102, Dringu, Probolinggo. Telp: (0335) 424455, Email: dlh@probolinggokab.go.id, Kode Pos: 67271"
-    },
-    "RSUD Waluyo Jati Kraksaan (BLU)": {
-      singkatan: "RSUD-WJ",
-      alamat: "Jl. Dr. Soetomo No. 1, Kraksaan, Probolinggo. Telp: (0335) 841118, Email: rsudwaluyojati@probolinggokab.go.id, Kode Pos: 67282"
-    },
-    "Kecamatan Besuk": {
-      singkatan: "KEC-BESUK",
-      alamat: "Jl. Raya Besuk No. 37, Besuk Kidul, Probolinggo, Email: kecamatanbesuk317@gmail.com, Kode Pos: 67283"
-    },
-    "Kecamatan Kraksaan": {
-      singkatan: "KEC-KRAKSAAN",
-      alamat: "Jl. Raya Panglima Sudirman No. 12, Kraksaan, Probolinggo. Telp: (0335) 841234, Email: kec.kraksaan@probolinggokab.go.id, Kode Pos: 67282"
-    }
-  };
-
-  // Fetch settings from backend on mount to ensure cross-device persistence
+  // Fetch settings from backend on mount / satker change to ensure cross-device persistence
   useEffect(() => {
-    const effectiveSatkerId = user?.idSatker || (user?.department ? user.department.replace(/\s+/g, '_').toLowerCase() : '67081');
     if (!effectiveSatkerId) return;
     const fetchBackendSettings = async () => {
+      const defaults = buildDefaultDocSettings(user);
       try {
-        // Fetch docSettings
+        let loadedDoc = false;
         const resDoc = await fetch(`/api/settings/doc_settings_satker_${effectiveSatkerId}`);
         if (resDoc.ok) {
           const data = await resDoc.json();
           if (data && data.value) {
             const parsed = JSON.parse(data.value);
-            setDocSettings(prev => ({ ...prev, ...parsed }));
-            localStorage.setItem('pbj_doc_settings', data.value);
+            const merged = { ...defaults, ...parsed, showKop: true };
+            setDocSettings(merged);
+            localStorage.setItem('pbj_doc_settings', JSON.stringify(merged));
+            localStorage.setItem('pbj_doc_settings_satker', effectiveSatkerId);
+            loadedDoc = true;
           }
         }
-        
-        // Fetch templates
+        if (!loadedDoc) {
+          setDocSettings(defaults);
+          localStorage.setItem('pbj_doc_settings', JSON.stringify(defaults));
+          localStorage.setItem('pbj_doc_settings_satker', effectiveSatkerId);
+        }
+
+        let loadedTpl = false;
         const resTpl = await fetch(`/api/settings/templates_satker_${effectiveSatkerId}`);
         if (resTpl.ok) {
           const data = await resTpl.json();
@@ -712,15 +739,22 @@ export default function TemplateSuratManager() {
             if (Array.isArray(parsed) && parsed.length > 0) {
               setTemplates(parsed);
               localStorage.setItem('pbj_templates', data.value);
+              localStorage.setItem('pbj_templates_satker', effectiveSatkerId);
+              loadedTpl = true;
             }
           }
+        }
+        if (!loadedTpl && localStorage.getItem('pbj_templates_satker') !== effectiveSatkerId) {
+          setTemplates(DEFAULT_TEMPLATES);
+          localStorage.setItem('pbj_templates', JSON.stringify(DEFAULT_TEMPLATES));
+          localStorage.setItem('pbj_templates_satker', effectiveSatkerId);
         }
       } catch (e) {
         console.error('Failed to sync settings from backend', e);
       }
     };
     fetchBackendSettings();
-  }, [user?.idSatker]);
+  }, [effectiveSatkerId]);
 
   // Handle active user dynamic variables (without overwriting docSettings)
   useEffect(() => {
@@ -820,10 +854,9 @@ export default function TemplateSuratManager() {
     });
     setTemplates(updatedTemplates);
     localStorage.setItem('pbj_templates', JSON.stringify(updatedTemplates));
+    localStorage.setItem('pbj_templates_satker', effectiveSatkerId);
     setEditMode(false);
 
-    const effectiveSatkerId =
-      user?.idSatker || (user?.department ? user.department.replace(/\s+/g, '_').toLowerCase() : '67081');
     if (effectiveSatkerId) {
       try {
         await fetch('/api/settings', {
@@ -1468,10 +1501,11 @@ export default function TemplateSuratManager() {
                 <div className="flex justify-end mt-2 pt-3 border-t border-slate-100">
                     <button type="button" onClick={async () => { 
                       localStorage.setItem('pbj_doc_settings', JSON.stringify(docSettings)); 
+                      localStorage.setItem('pbj_doc_settings_satker', effectiveSatkerId);
                       localStorage.setItem('pbj_templates', JSON.stringify(templates));
+                      localStorage.setItem('pbj_templates_satker', effectiveSatkerId);
                       
                       // Save to backend for cross-device persistence
-                      const effectiveSatkerId = user?.idSatker || (user?.department ? user.department.replace(/\s+/g, '_').toLowerCase() : '67081');
                       if (effectiveSatkerId) {
                         try {
                           await fetch('/api/settings', {
