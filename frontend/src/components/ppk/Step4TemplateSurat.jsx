@@ -809,51 +809,8 @@ export default function Step4TemplateSurat() {
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const seq = nextSuggestedSeq;
-                            const existing = packageMetadata.nomor_dpp || '';
-                            const parts = existing.split('/');
-                            const fmtParts = (docSettings?.formatNomorSurat || '').split('/');
-                            const deptUpper = (currentUser?.department || '').toLowerCase().includes('besuk')
-                              ? 'KEC.BESUK'
-                              : ((currentUser?.department || 'PBJ').toUpperCase().replace(/^KECAMATAN\s+/i, 'KEC.').replace(/[^A-Z0-9.]+/g, ''));
-                            const prefix = (parts.length >= 5 && parts[0]) ? parts[0] : ((fmtParts[0] && fmtParts[0] !== '{nomor}') ? fmtParts[0] : '000.3.1');
-                            const satkerCode = (parts.length >= 5 && parts[3]) ? parts[3] : (fmtParts.length >= 3 && !fmtParts[2].includes('{') ? fmtParts[2] : deptUpper);
-                            const tahun = (parts.length >= 5 && parts[4]) ? parts[4] : String(packageMetadata.tahun_anggaran || new Date().getFullYear());
-                            setPackageMetadata(prev => ({
-                              ...prev,
-                              nomor_dpp: `${prefix}/${seq}/DPP/${satkerCode}/${tahun}`,
-                              nomor_nd: `${prefix}/${seq}/ND/${satkerCode}/${tahun}`,
-                              nomor_bahp: `${prefix}/${seq}/BAHP/${satkerCode}/${tahun}`,
-                              nomor_spk: `${prefix}/${seq}/SPK/${satkerCode}/${tahun}`,
-                              nomor_skp: `${prefix}/${seq}/SKP-K/${satkerCode}/${tahun}`,
-                            }));
-                          }}
-                          className="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold shadow-sm transition-all cursor-pointer whitespace-nowrap"
-                          title="Otomatis isi dengan nomor urut berikutnya yang belum terpakai di sistem"
-                        >
-                          Pakai No. {nextSuggestedSeq}
-                        </button>
-                        <input
-                          type="text"
-                          value={(() => {
-                            const m = (packageMetadata.nomor_dpp || '').match(/^[^/]+\/([^/]+)\//);
-                            return m ? m[1] : '';
-                          })()}
-                          onChange={(e) => {
-                            const seq = e.target.value.trim();
-                            const existing = packageMetadata.nomor_dpp || '';
-                            const parts = existing.split('/');
-                            const fmtParts = (docSettings?.formatNomorSurat || '').split('/');
-                            const deptUpper = (currentUser?.department || '').toLowerCase().includes('besuk')
-                              ? 'KEC.BESUK'
-                              : ((currentUser?.department || 'PBJ').toUpperCase().replace(/^KECAMATAN\s+/i, 'KEC.').replace(/[^A-Z0-9.]+/g, ''));
-                            const prefix = (parts.length >= 5 && parts[0]) ? parts[0] : ((fmtParts[0] && fmtParts[0] !== '{nomor}') ? fmtParts[0] : '000.3.1');
-                            const satkerCode = (parts.length >= 5 && parts[3]) ? parts[3] : (fmtParts.length >= 3 && !fmtParts[2].includes('{') ? fmtParts[2] : deptUpper);
-                            const tahun = (parts.length >= 5 && parts[4]) ? parts[4] : String(packageMetadata.tahun_anggaran || new Date().getFullYear());
-
+                        {(() => {
+                          const applySeqNumber = (seq) => {
                             if (!seq) {
                               setPackageMetadata(prev => ({
                                 ...prev,
@@ -865,6 +822,16 @@ export default function Step4TemplateSurat() {
                               }));
                               return;
                             }
+                            const existing = packageMetadata.nomor_dpp || '';
+                            const parts = existing.split('/');
+                            const fmtParts = (docSettings?.formatNomorSurat || '').split('/');
+                            const deptUpper = (currentUser?.department || '').toLowerCase().includes('besuk')
+                              ? 'KEC.BESUK'
+                              : ((currentUser?.department || 'PBJ').toUpperCase().replace(/^KECAMATAN\s+/i, 'KEC.').replace(/[^A-Z0-9.]+/g, ''));
+                            const fmtSatker = fmtParts.find((p, idx) => idx >= 2 && p && !p.includes('{') && !/^\d{4}$/.test(p));
+                            const prefix = docSettings?.kodeKlasifikasi || ((fmtParts[0] && !fmtParts[0].includes('{')) ? fmtParts[0] : '') || ((parts.length >= 5 && parts[0]) ? parts[0] : '000.3.1');
+                            const satkerCode = (docSettings?.kodeSatker || '').trim() || fmtSatker || ((parts.length >= 5 && parts[3]) ? parts[3] : deptUpper);
+                            const tahun = String(packageMetadata.tahun_anggaran || ((parts.length >= 5 && parts[4]) ? parts[4] : new Date().getFullYear()));
                             setPackageMetadata(prev => ({
                               ...prev,
                               nomor_dpp: `${prefix}/${seq}/DPP/${satkerCode}/${tahun}`,
@@ -873,10 +840,30 @@ export default function Step4TemplateSurat() {
                               nomor_spk: `${prefix}/${seq}/SPK/${satkerCode}/${tahun}`,
                               nomor_skp: `${prefix}/${seq}/SKP-K/${satkerCode}/${tahun}`,
                             }));
-                          }}
-                          placeholder={`Ketik nomor, mis: ${nextSuggestedSeq}`}
-                          className={`w-44 text-sm px-3 py-2 border-2 rounded-lg bg-white font-mono font-black outline-none shadow-sm ${duplicateNumberMatches.length > 0 ? 'border-rose-500 text-rose-900 focus:border-rose-600' : 'border-indigo-400 text-indigo-950 focus:border-indigo-600'}`}
-                        />
+                          };
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => applySeqNumber(nextSuggestedSeq)}
+                                className="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                                title="Otomatis isi dengan nomor urut berikutnya yang belum terpakai di sistem"
+                              >
+                                Pakai No. {nextSuggestedSeq}
+                              </button>
+                              <input
+                                type="text"
+                                value={(() => {
+                                  const m = (packageMetadata.nomor_dpp || '').match(/^[^/]+\/([^/]+)\//);
+                                  return m ? m[1] : '';
+                                })()}
+                                onChange={(e) => applySeqNumber(e.target.value.trim())}
+                                placeholder={`Ketik nomor, mis: ${nextSuggestedSeq}`}
+                                className={`w-44 text-sm px-3 py-2 border-2 rounded-lg bg-white font-mono font-black outline-none shadow-sm ${duplicateNumberMatches.length > 0 ? 'border-rose-500 text-rose-900 focus:border-rose-600' : 'border-indigo-400 text-indigo-950 focus:border-indigo-600'}`}
+                              />
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                     </div>

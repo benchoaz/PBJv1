@@ -9,7 +9,16 @@ Mendukung PDF Native (PyMuPDF) dan PDF Scan (Tesseract OCR).
 import re
 import io
 import os
+import sys
 import json
+
+# Ensure UTF-8 console output on Windows so emoji/unicode logs never raise UnicodeEncodeError
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 import time
 import hashlib
 import urllib.request

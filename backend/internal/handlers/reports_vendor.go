@@ -215,7 +215,11 @@ func (h *VendorReportHandler) GetVendorPerformance(w http.ResponseWriter, r *htt
 		// Get satker/department
 		satkerName, exists := satkerMap[p.IdSatker]
 		if !exists {
-			satkerName = "Kecamatan Besuk"
+			if p.IdSatker != "" {
+				satkerName = "Satker " + p.IdSatker
+			} else {
+				satkerName = "Satuan Kerja"
+			}
 		}
 
 		// Get or init item in map

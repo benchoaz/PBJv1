@@ -161,8 +161,11 @@ export default function BahpDocument({
   const tglLong  = customDate.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const tglShort = customDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 
-  // Deteksi singkatan Satker resmi (contoh: KEC.BESUK jika di Kecamatan Besuk, bukan default DKUPP)
+  // Deteksi singkatan Satker resmi (prioritaskan pengaturan kodeSatker di Template Surat)
   const resolvedSatkerAbbr = useMemo(() => {
+    if (docSettings.kodeSatker && docSettings.kodeSatker.trim()) {
+      return docSettings.kodeSatker.trim().toUpperCase();
+    }
     const rawDept = (submittedPack?.senderDepartment || docSettings.namaInstansi || user?.department || '').toUpperCase();
     if (rawDept.includes('BESUK')) return 'KEC.BESUK';
     if (rawDept.includes('KECAMATAN')) {
@@ -175,7 +178,10 @@ export default function BahpDocument({
     if (rawDept.includes('DISPENDIK') || rawDept.includes('PENDIDIKAN')) return 'DISPENDIKBUD';
     if (rawDept.includes('DLH') || rawDept.includes('LINGKUNGAN HIDUP')) return 'DLH';
     if (rawDept.includes('BPBJ') || rawDept.includes('PENGADAAN')) return 'BPBJ';
-    return 'KEC.BESUK';
+    if (rawDept.trim()) {
+      return rawDept.replace(/[^A-Z0-9.]+/g, '').slice(0, 12) || 'PBJ';
+    }
+    return 'PBJ';
   }, [submittedPack, docSettings, user]);
 
   // Resolusi nomor BAHP:

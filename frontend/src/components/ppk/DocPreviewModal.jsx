@@ -1131,11 +1131,11 @@ export default function DocPreviewModal({ isHpsExemptSelected }) {
         <div className="pl-4 space-y-1 mb-2">
           {dppSpecs.jenisPemeliharaan === 'kendaraan' && (
             <p className="mb-1 text-justify">
-              1. <strong>Lokasi Pengerjaan & Radius Bengkel:</strong> Dilaksanakan di tempat usaha/bengkel rekanan/resmi penyedia dengan jarak maksimal <strong>{dppSpecs.maintenanceParams?.jarakMaksimalBengkelKm ?? 15} km</strong> dari Kantor Kecamatan Besuk guna efisiensi mobilitas dan percepatan respon perbaikan.
+              1. <strong>Lokasi Pengerjaan & Radius Bengkel:</strong> Dilaksanakan di tempat usaha/bengkel rekanan/resmi penyedia dengan jarak maksimal <strong>{dppSpecs.maintenanceParams?.jarakMaksimalBengkelKm ?? 15} km</strong> dari Kantor {formatTitleCase(docSettings?.namaInstansi || currentUser?.department || 'Satuan Kerja')} guna efisiensi mobilitas dan percepatan respon perbaikan.
             </p>
           )}
           <p className="mb-1 text-justify">
-            {dppSpecs.jenisPemeliharaan === 'kendaraan' ? '2' : '1'}. <strong>Waktu & Jangka Waktu Pelaksanaan:</strong> Maksimal selama <strong>{dppSpecs.waktu || packageMetadata.waktu_penyelesaian || '14 (Empat Belas) hari kalender'}</strong>. Lokasi tujuan akhir pekerjaan berada di: <strong>{formatTitleCase(dppSpecs.tempat || packageMetadata.lokasi_pekerjaan || currentUser?.department || 'Kantor Kecamatan Besuk')}</strong>.
+            {dppSpecs.jenisPemeliharaan === 'kendaraan' ? '2' : '1'}. <strong>Waktu & Jangka Waktu Pelaksanaan:</strong> Maksimal selama <strong>{dppSpecs.waktu || packageMetadata.waktu_penyelesaian || '14 (Empat Belas) hari kalender'}</strong>. Lokasi tujuan akhir pekerjaan berada di: <strong>{formatTitleCase(dppSpecs.tempat || packageMetadata.lokasi_pekerjaan || currentUser?.department || 'Kantor Satuan Kerja')}</strong>.
           </p>
           <p className="mb-1 text-justify">
             {dppSpecs.jenisPemeliharaan === 'kendaraan' ? '3' : '2'}. <strong>Jaminan Garansi Hasil Pekerjaan:</strong> Penyedia wajib memberikan jaminan/garansi hasil pemeliharaan minimal selama <strong>{dppSpecs.maintenanceParams?.masaGaransi || (dppSpecs.jenisPemeliharaan === 'gedung' ? '30 (tiga puluh) hari kalender' : '1 (satu) bulan atau 1.000 km')}</strong> terhitung sejak tanggal Berita Acara Serah Terima (BAST).

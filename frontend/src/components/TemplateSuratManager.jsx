@@ -537,7 +537,9 @@ function buildDefaultDocSettings(u) {
     fontFamily: 'Arial',
     fontSize: '12pt',
     lineHeight: '1.15',
-    formatNomorSurat: `027/{nomor}/${singkatan}/${tahun}`,
+    kodeKlasifikasi: '000.3.1',
+    kodeSatker: singkatan,
+    formatNomorSurat: `000.3.1/{nomor}/${singkatan}/${tahun}`,
     customLogo: null
   };
 }
@@ -1486,14 +1488,74 @@ export default function TemplateSuratManager() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[8px] font-black text-slate-500 uppercase mb-0.5">Format Nomor Surat</label>
-                      <input 
-                        type="text" 
-                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800"
-                        value={docSettings.formatNomorSurat || ''}
-                        onChange={(e) => handleSettingChange('formatNomorSurat', e.target.value)}
-                      />
+                    <div className="p-2.5 bg-indigo-50/60 border border-indigo-200/80 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-[9px] font-black text-indigo-800 uppercase tracking-wider">Penomoran Surat OPD</label>
+                        <span className="text-[8px] text-indigo-600 font-semibold">Berlaku untuk semua dokumen PBJ</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[8px] font-black text-slate-500 uppercase mb-0.5">Kode Klasifikasi</label>
+                          <input
+                            type="text"
+                            placeholder="000.3.1 atau 027"
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800"
+                            value={docSettings.kodeKlasifikasi ?? ((docSettings.formatNomorSurat || '').split('/')[0] || '000.3.1')}
+                            onChange={(e) => {
+                              const newKlas = e.target.value;
+                              const curKode = docSettings.kodeSatker || ((docSettings.formatNomorSurat || '').split('/')[2] || 'PBJ');
+                              const yr = new Date().getFullYear();
+                              handleSettingChange('kodeKlasifikasi', newKlas);
+                              handleSettingChange('formatNomorSurat', `${newKlas || '000.3.1'}/{nomor}/${curKode}/${yr}`);
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[8px] font-black text-slate-500 uppercase mb-0.5">Kode / Singkatan OPD</label>
+                          <input
+                            type="text"
+                            placeholder="Contoh: DINKES, DPUPR, KEC.BESUK"
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-mono font-bold text-indigo-700 uppercase"
+                            value={docSettings.kodeSatker ?? ((docSettings.formatNomorSurat || '').split('/').find((p, i) => i >= 2 && !p.includes('{') && !/^\d{4}$/.test(p)) || '')}
+                            onChange={(e) => {
+                              const newKode = e.target.value.toUpperCase();
+                              const curKlas = docSettings.kodeKlasifikasi || ((docSettings.formatNomorSurat || '').split('/')[0] || '000.3.1');
+                              const yr = new Date().getFullYear();
+                              const newFmt = `${curKlas}/{nomor}/${newKode || 'PBJ'}/${yr}`;
+                              handleSettingChange('kodeSatker', newKode);
+                              handleSettingChange('formatNomorSurat', newFmt);
+                              setPreviewVars(prev => ({
+                                ...prev,
+                                nomor_surat: newFmt.replace('{nomor}', '045.2'),
+                                nomor_ba: newFmt.replace('{nomor}', '108/BAKN'),
+                                nomor_bahp: newFmt.replace('{nomor}', '112/BAHP'),
+                                nomor_sp: newFmt.replace('{nomor}', '115/SP'),
+                                nomor_dpp: newFmt.replace('{nomor}', '012/DPP'),
+                                nomor_hps: newFmt.replace('{nomor}', '014/HPS'),
+                              }));
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[8px] font-black text-slate-500 uppercase mb-0.5">Format Nomor Surat (Custom)</label>
+                        <input 
+                          type="text" 
+                          placeholder="000.3.1/{nomor}/OPD/2026"
+                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800"
+                          value={docSettings.formatNomorSurat || ''}
+                          onChange={(e) => handleSettingChange('formatNomorSurat', e.target.value)}
+                        />
+                        <p className="text-[8px] text-slate-500 mt-1">
+                          Pratinjau: <span className="font-mono font-bold text-slate-700">
+                            {(docSettings.formatNomorSurat || `000.3.1/{nomor}/${docSettings.kodeSatker || 'PBJ'}/${new Date().getFullYear()}`)
+                              .replace('{nomor}', '001/DPP')
+                              .replace('{tahun}', String(new Date().getFullYear()))}
+                          </span>
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>

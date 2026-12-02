@@ -117,7 +117,7 @@ export default function RealisasiAnggaranPanel() {
       <div className="hidden print:block text-center border-b-2 border-slate-800 pb-6 mb-6">
         <h2 className="text-lg font-bold uppercase text-slate-900 tracking-wide">Pemerintah Kabupaten Probolinggo</h2>
         <h3 className="text-base font-bold uppercase text-slate-800 mt-0.5">{user?.perangkatDaerah || 'Satuan Kerja Perangkat Daerah'}</h3>
-        <p className="text-xs text-slate-500 font-mono mt-1">Alamat Kantor Kecamatan Besuk, Kabupaten Probolinggo, Jawa Timur</p>
+        <p className="text-xs text-slate-500 font-mono mt-1">{(() => { try { const ds = JSON.parse(localStorage.getItem('pbj_doc_settings') || '{}'); return ds.alamatLengkap || `Alamat ${user?.department || 'Satuan Kerja'}, Kabupaten Probolinggo, Jawa Timur`; } catch { return `Alamat ${user?.department || 'Satuan Kerja'}, Kabupaten Probolinggo, Jawa Timur`; } })()}</p>
         <div className="h-0.5 bg-slate-800 mt-4"></div>
         <div className="h-1 bg-slate-800 mt-0.5"></div>
         <h4 className="text-sm font-bold uppercase mt-6 tracking-wider">Laporan Realisasi Penyerapan Anggaran Belanja Barang/Jasa</h4>
@@ -314,7 +314,7 @@ export default function RealisasiAnggaranPanel() {
             <p className="text-[10px] text-slate-400 mt-1">NIP. 197909102002121004</p>
           </div>
           <div className="text-center">
-            <p className="mb-16">Besuk, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}<br />Bendahara Pengeluaran</p>
+            <p className="mb-16">{(() => { try { const ds = JSON.parse(localStorage.getItem('pbj_doc_settings') || '{}'); if (ds.kotaSurat) return ds.kotaSurat; } catch {} return user?.department?.toLowerCase().includes('besuk') ? 'Besuk' : 'Probolinggo'; })()}, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}<br />Bendahara Pengeluaran</p>
             <p className="font-bold underline">_________________________</p>
             <p className="text-[10px] text-slate-400 mt-1">NIP. 198205192010011010</p>
           </div>

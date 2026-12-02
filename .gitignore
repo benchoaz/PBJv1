@@ -45,6 +45,7 @@ pbj-api.exe
 lite-runtime/
 pgdata-lite/
 venv-lite/
+backups/
 start-pbj-lite.bat
 stop-pbj-lite.bat
 *.pid

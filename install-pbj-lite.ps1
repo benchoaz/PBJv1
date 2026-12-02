@@ -4,7 +4,25 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $Host.UI.RawUI.WindowTitle = "PBJ System - Installer Mode Ringan"
+
+function Expand-ZipClean {
+    param(
+        [string]$ZipPath,
+        [string]$DestPath,
+        [string]$Label = "paket"
+    )
+    Write-Host "  [EXTRACT] Mengekstrak $Label, mohon tunggu..." -ForegroundColor DarkYellow
+    if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+        & tar.exe -xf $ZipPath -C $DestPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "Gagal mengekstrak $Label."
+        }
+    } else {
+        Expand-Archive -Path $ZipPath -DestinationPath $DestPath -Force
+    }
+}
 
 function Refresh-EnvPath {
     $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
@@ -22,6 +40,9 @@ function Ensure-WingetPackage {
         Write-Host "  [OK] $DisplayName sudah terpasang." -ForegroundColor Green
         return
     }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        throw "$DisplayName belum terpasang dan 'winget' tidak tersedia di Windows ini. Silakan pasang $DisplayName secara manual lalu jalankan ulang."
+    }
     Write-Host "  [INSTALL] Memasang $DisplayName via winget..." -ForegroundColor Yellow
     winget install -e --id $WingetId --silent --accept-package-agreements --accept-source-agreements | Out-Null
     Refresh-EnvPath
@@ -29,6 +50,52 @@ function Ensure-WingetPackage {
         throw "$DisplayName gagal terpasang otomatis atau belum masuk PATH. Silakan tutup lalu jalankan ulang install-pbj-lite.bat."
     }
     Write-Host "  [OK] $DisplayName berhasil dipasang." -ForegroundColor Green
+}
+
+function Ensure-GoPortable {
+    $portableGoRoot = "$RepoDir\lite-runtime\go"
+    $portableGoBin = "$portableGoRoot\bin"
+    if ((Test-Path "$portableGoBin\go.exe") -and (Test-Path "$portableGoRoot\src\net\http")) {
+        $env:GOROOT = $portableGoRoot
+        $env:Path = "$portableGoBin;$env:Path"
+        Write-Host "  [OK] Go Portable sudah terpasang." -ForegroundColor Green
+        return
+    }
+    if (Test-Path $portableGoRoot) {
+        Remove-Item $portableGoRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Get-Command go -ErrorAction SilentlyContinue) {
+        Write-Host "  [OK] Go sudah terpasang." -ForegroundColor Green
+        return
+    }
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Ensure-WingetPackage -CommandName "go" -WingetId "GoLang.Go" -DisplayName "Go"
+        return
+    }
+
+    Write-Host "  [INSTALL] Mengunduh Go Portable (tanpa winget)..." -ForegroundColor Yellow
+    $goVer = "go1.25.0"
+    try {
+        $verText = (Invoke-WebRequest -Uri "https://go.dev/VERSION?m=text" -UseBasicParsing -TimeoutSec 10).Content
+        $firstLine = ($verText -split "`r?`n")[0].Trim()
+        if ($firstLine -match "^go\d+\.\d+") { $goVer = $firstLine }
+    } catch {}
+
+    $goZip = "$RepoDir\lite-runtime\go.zip"
+    $goUrl = "https://go.dev/dl/$goVer.windows-amd64.zip"
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -L --retry 3 --progress-bar -o $goZip $goUrl
+    } else {
+        Invoke-WebRequest -Uri $goUrl -OutFile $goZip -UseBasicParsing
+    }
+    Expand-ZipClean -ZipPath $goZip -DestPath "$RepoDir\lite-runtime" -Label "Go Portable ($goVer)"
+    Remove-Item $goZip -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path "$portableGoBin\go.exe") -or -not (Test-Path "$portableGoRoot\src\net\http")) {
+        throw "Gagal menyiapkan Go Portable secara lengkap."
+    }
+    $env:GOROOT = $portableGoRoot
+    $env:Path = "$portableGoBin;$env:Path"
+    Write-Host "  [OK] Go Portable ($goVer) berhasil dipasang." -ForegroundColor Green
 }
 
 function Find-WindowsBrowser {
@@ -60,7 +127,7 @@ Write-Host "[1/6] Memeriksa prasyarat (Git, Node.js, Python, Go)..." -Foreground
 Ensure-WingetPackage -CommandName "git" -WingetId "Git.Git" -DisplayName "Git"
 Ensure-WingetPackage -CommandName "node" -WingetId "OpenJS.NodeJS.LTS" -DisplayName "Node.js LTS"
 Ensure-WingetPackage -CommandName "python" -WingetId "Python.Python.3.11" -DisplayName "Python 3.11"
-Ensure-WingetPackage -CommandName "go" -WingetId "GoLang.Go" -DisplayName "Go"
+Ensure-GoPortable
 
 # 2. Siapkan .env
 Write-Host "[2/6] Menyiapkan konfigurasi .env..." -ForegroundColor Yellow
@@ -96,8 +163,7 @@ if (-not (Test-Path "$pgRoot\bin\pg_ctl.exe")) {
     } else {
         Invoke-WebRequest -Uri $pgUrl -OutFile $pgZip -UseBasicParsing
     }
-    Write-Host "  Mengekstrak PostgreSQL Portable..." -ForegroundColor DarkYellow
-    Expand-Archive -Path $pgZip -DestinationPath "$RepoDir\lite-runtime" -Force
+    Expand-ZipClean -ZipPath $pgZip -DestPath "$RepoDir\lite-runtime" -Label "PostgreSQL 17 Portable"
     Remove-Item $pgZip -Force -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path "$pgData\PG_VERSION")) {
@@ -111,15 +177,16 @@ if (-not (Test-Path "$pgData\PG_VERSION")) {
 Write-Host "  [OK] PostgreSQL Portable siap." -ForegroundColor Green
 
 # Pastikan DB 'pbj' ada
+Write-Host "  Memeriksa database 'pbj'..." -ForegroundColor DarkYellow
 $pgPort = 5433
 $pgRunning = Get-NetTCPConnection -LocalPort $pgPort -State Listen -ErrorAction SilentlyContinue
 if (-not $pgRunning) {
-    & "$pgRoot\bin\pg_ctl.exe" -D $pgData -l "$RepoDir\logs\postgres-lite.log" -o "-p $pgPort" start | Out-Null
+    Start-Process -FilePath "$pgRoot\bin\pg_ctl.exe" -ArgumentList "-D `"$pgData`" -l `"$RepoDir\logs\postgres-lite.log`" -o `"-p $pgPort`" start" -WindowStyle Hidden -Wait
     Start-Sleep -Seconds 2
 }
-$dbExists = (& "$pgRoot\bin\psql.exe" -h 127.0.0.1 -p $pgPort -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='pbj'" 2>$null)
+$dbExists = (& "$pgRoot\bin\psql.exe" -h 127.0.0.1 -p $pgPort -U postgres -d postgres -w -tAc "SELECT 1 FROM pg_database WHERE datname='pbj'" 2>$null)
 if ($dbExists -ne "1") {
-    & "$pgRoot\bin\createdb.exe" -h 127.0.0.1 -p $pgPort -U postgres pbj | Out-Null
+    & "$pgRoot\bin\createdb.exe" -h 127.0.0.1 -p $pgPort -U postgres -w pbj | Out-Null
     Write-Host "  [OK] Database 'pbj' dibuat." -ForegroundColor Green
 } else {
     Write-Host "  [OK] Database 'pbj' sudah ada." -ForegroundColor Green
@@ -136,8 +203,10 @@ if ($SkipBuildIfPresent -and (Test-Path "$RepoDir\frontend\dist\index.html")) {
     }
     $env:NODE_OPTIONS = "--max-old-space-size=1536"
     npm run build
+    $buildErr = $LASTEXITCODE
     Remove-Item Env:\NODE_OPTIONS -ErrorAction SilentlyContinue
     Pop-Location
+    if ($buildErr -ne 0) { throw "Gagal membangun Frontend (npm run build)." }
 }
 
 if ($SkipBuildIfPresent -and (Test-Path "$RepoDir\pbj-api.exe")) {
@@ -145,7 +214,9 @@ if ($SkipBuildIfPresent -and (Test-Path "$RepoDir\pbj-api.exe")) {
 } else {
     Push-Location "$RepoDir\backend"
     go build -ldflags="-s -w" -o "$RepoDir\pbj-api.exe" ./cmd/server
+    $goErr = $LASTEXITCODE
     Pop-Location
+    if ($goErr -ne 0) { throw "Gagal membangun Backend Go (pbj-api.exe)." }
 }
 Write-Host "  [OK] Frontend dist & pbj-api.exe selesai disiapkan." -ForegroundColor Green
 
@@ -155,8 +226,9 @@ $venvDir = "$RepoDir\venv-lite"
 if (-not (Test-Path "$venvDir\Scripts\python.exe")) {
     python -m venv $venvDir
 }
-& "$venvDir\Scripts\pip.exe" install --no-cache-dir --upgrade pip --quiet
-& "$venvDir\Scripts\pip.exe" install --no-cache-dir -r "$RepoDir\dpa-parser\requirements-lite.txt" --quiet
+& "$venvDir\Scripts\python.exe" -m pip install --no-cache-dir --upgrade pip --quiet
+& "$venvDir\Scripts\python.exe" -m pip install --no-cache-dir --only-binary=:all: -r "$RepoDir\dpa-parser\requirements-lite.txt" --quiet
+if ($LASTEXITCODE -ne 0) { throw "Gagal memasang dependensi Python DPA Parser." }
 
 $browserPath = Find-WindowsBrowser
 Push-Location "$RepoDir\survey-service"
@@ -200,9 +272,10 @@ $wsh = New-Object -ComObject WScript.Shell
 $iconFile = if (Test-Path "$RepoDir\pbj.ico") { "$RepoDir\pbj.ico" } else { $null }
 
 function New-AppShortcut {
-    param([string]$ShortcutPath, [string]$TargetPath, [string]$Description)
+    param([string]$ShortcutPath, [string]$TargetPath, [string]$Description, [string]$Arguments = "")
     $sc = $wsh.CreateShortcut($ShortcutPath)
     $sc.TargetPath = $TargetPath
+    if ($Arguments) { $sc.Arguments = $Arguments }
     $sc.WorkingDirectory = $RepoDir
     if ($iconFile) { $sc.IconLocation = $iconFile }
     $sc.Description = $Description
@@ -213,11 +286,27 @@ function New-AppShortcut {
 $desktop = [Environment]::GetFolderPath("Desktop")
 New-AppShortcut -ShortcutPath (Join-Path $desktop "Sistem Manajemen PBJ.lnk") -TargetPath "$RepoDir\start-pbj-lite.bat" -Description "Jalankan Sistem Manajemen PBJ"
 
-# Shortcut Start Menu (Start & Stop)
+# Shortcut Start Menu (Start, Stop & Uninstall)
 $startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Sistem Manajemen PBJ"
 New-Item -ItemType Directory -Force -Path $startMenuDir | Out-Null
 New-AppShortcut -ShortcutPath (Join-Path $startMenuDir "Sistem Manajemen PBJ.lnk") -TargetPath "$RepoDir\start-pbj-lite.bat" -Description "Jalankan Sistem Manajemen PBJ"
 New-AppShortcut -ShortcutPath (Join-Path $startMenuDir "Hentikan Sistem PBJ.lnk") -TargetPath "$RepoDir\stop-pbj-lite.bat" -Description "Hentikan Layanan Background Sistem Manajemen PBJ"
+if (Test-Path "$RepoDir\uninstall-pbj-lite.ps1") {
+    New-AppShortcut -ShortcutPath (Join-Path $startMenuDir "Uninstall Sistem PBJ.lnk") -TargetPath "powershell.exe" -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$RepoDir\uninstall-pbj-lite.ps1`"" -Description "Uninstall Sistem Manajemen PBJ"
+}
+
+# Daftarkan di Windows Settings > Apps > Installed Apps (tanpa butuh Admin)
+$uninstallReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PBJSystemLite"
+New-Item -Path $uninstallReg -Force | Out-Null
+Set-ItemProperty -Path $uninstallReg -Name "DisplayName" -Value "Sistem Manajemen PBJ"
+Set-ItemProperty -Path $uninstallReg -Name "Publisher" -Value "PBJ System"
+Set-ItemProperty -Path $uninstallReg -Name "InstallLocation" -Value $RepoDir
+Set-ItemProperty -Path $uninstallReg -Name "UninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoDir\uninstall-pbj-lite.ps1`""
+Set-ItemProperty -Path $uninstallReg -Name "NoModify" -Value 1 -Type DWord
+Set-ItemProperty -Path $uninstallReg -Name "NoRepair" -Value 1 -Type DWord
+if ($iconFile) {
+    Set-ItemProperty -Path $uninstallReg -Name "DisplayIcon" -Value $iconFile
+}
 
 Write-Host ""
 Write-Host "=========================================================" -ForegroundColor Green

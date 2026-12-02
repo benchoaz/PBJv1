@@ -6,8 +6,7 @@ set "SCRIPT_DIR=%~dp0"
 set "TARGET_DIR=C:\PBJv1"
 
 if exist "%SCRIPT_DIR%install-pbj-lite.ps1" (
-    set "TARGET_DIR=%SCRIPT_DIR:~0,-1%"
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%install-pbj-lite.ps1" -RepoDir "%TARGET_DIR%"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%install-pbj-lite.ps1"
     goto :end
 )
 
