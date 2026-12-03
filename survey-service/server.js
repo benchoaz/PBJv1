@@ -299,6 +299,41 @@ async function closePage(context) {
 }
 // ---------------------------------------------------
 
+const vendorProfileCache = new Map();
+
+function extractProfileFieldsFromText(text) {
+  if (!text) return { postalCode: '', province: '', vendorType: '' };
+  const postalMatch = text.match(/Kode\s*Pos\s*[:\s]\s*(\d{5})/i);
+  const provMatch = text.match(/Provinsi\s*[:\s]\s*([A-Z][A-Z\s]{2,35})/i);
+  const typeMatch = text.match(/Tipe\s*Penyedia\s*[:\s]\s*([A-Z0-9\-\s]{2,20})/i);
+  return {
+    postalCode: postalMatch ? postalMatch[1].trim() : '',
+    province: provMatch ? provMatch[1].split('\n')[0].trim() : '',
+    vendorType: typeMatch ? typeMatch[1].split('\n')[0].trim() : '',
+  };
+}
+
+async function fetchVendorStoreProfile(page, vendorSlug) {
+  if (!vendorSlug) return { postalCode: '', province: '', vendorType: '' };
+  const key = vendorSlug.toLowerCase().trim();
+  if (vendorProfileCache.has(key)) return vendorProfileCache.get(key);
+
+  let profile = { postalCode: '', province: '', vendorType: '' };
+  try {
+    await page.goto(`https://katalog.inaproc.id/${key}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+      () => document.body && document.body.innerText && /Kode\s*Pos/i.test(document.body.innerText),
+      { timeout: 4000 }
+    ).catch(() => {});
+    const storeText = await page.evaluate(() => document.body ? document.body.innerText : '');
+    profile = extractProfileFieldsFromText(storeText);
+  } catch (e) {
+    console.warn(`  ⚠️ Gagal ambil profil toko ${key}: ${e.message}`);
+  }
+  vendorProfileCache.set(key, profile);
+  return profile;
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -1307,7 +1342,14 @@ async function searchItem(page, item, index) {
             }
           }
 
-          return { price, vendor, location };
+          return {
+            price,
+            vendor,
+            location,
+            postalMatch: (allText.match(/Kode\s*Pos\s*[:\s]\s*(\d{5})/i) || [])[1] || '',
+            provinceMatch: ((allText.match(/Provinsi\s*[:\s]\s*([A-Z][A-Z\s]{2,35})/i) || [])[1] || '').split('\n')[0].trim(),
+            vendorTypeMatch: ((allText.match(/Tipe\s*Penyedia\s*[:\s]\s*([A-Z0-9\-\s]{2,20})/i) || [])[1] || '').split('\n')[0].trim(),
+          };
         });
 
         if (detailData.price) finalPrice = detailData.price;
@@ -1316,7 +1358,19 @@ async function searchItem(page, item, index) {
           bestCandidate.location = detailData.location;
           console.log(`  → Menemukan alamat detail penyedia: ${detailData.location}`);
         }
-        console.log(`  → Detail terverifikasi: harga=${finalPrice}, vendor=${finalVendor}`);
+        bestCandidate.postalCode = detailData.postalMatch || '';
+        bestCandidate.province = detailData.provinceMatch || '';
+        bestCandidate.vendorType = detailData.vendorTypeMatch || '';
+        if (!bestCandidate.postalCode && bestCandidate.productHref) {
+          const slugSeg = bestCandidate.productHref.split('/').filter(Boolean)[0];
+          if (slugSeg && slugSeg !== 'search' && slugSeg !== 'produk' && slugSeg !== 'product') {
+            const storeProf = await fetchVendorStoreProfile(page, slugSeg);
+            if (storeProf.postalCode) bestCandidate.postalCode = storeProf.postalCode;
+            if (storeProf.province) bestCandidate.province = storeProf.province;
+            if (storeProf.vendorType) bestCandidate.vendorType = storeProf.vendorType;
+          }
+        }
+        console.log(`  → Detail terverifikasi: harga=${finalPrice}, vendor=${finalVendor}, kodePos=${bestCandidate.postalCode || '-'}`);
 
       } catch (err) {
         console.log(`  ⚠️ Gagal buka detail (${err.message}), menggunakan data hasil pencarian`);
@@ -1383,6 +1437,9 @@ async function searchItem(page, item, index) {
       price: isSuccess ? (finalPrice || item.fallbackPrice) : 0,
       link: detailUrl,
       location: bestCandidate ? bestCandidate.location : '',
+      vendorPostalCode: bestCandidate ? (bestCandidate.postalCode || '') : '',
+      vendorProvince: bestCandidate ? (bestCandidate.province || '') : '',
+      vendorType: bestCandidate ? (bestCandidate.vendorType || '') : '',
       img: null,        // [SCREENSHOT ON-DEMAND] Gambar diambil oleh user via tombol di frontend
       searchImg: null,  // [SCREENSHOT ON-DEMAND] Gambar diambil oleh user via tombol di frontend
       success: isSuccess,
@@ -1635,40 +1692,15 @@ app.post('/api/survey/screenshot', async (req, res) => {
   const effectiveProxy = req.body.proxy || readProxyConfig().activeProxy || null;
   const parsedProxy = parseProxyString(effectiveProxy);
   const jobId = Date.now().toString() + '_' + Math.floor(Math.random() * 1000);
-  const launchScreenshotBrowser = async (proxyCfg) => {
-    const args = [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-gpu',
-      '--window-size=1280,900',
-      '--disable-web-security',
-      '--disable-features=IsolateOrigins,site-per-process',
-      '--disable-blink-features=AutomationControlled'
-    ];
-    if (proxyCfg) args.push(`--proxy-server=${proxyCfg.serverArg}`);
-    const b = await puppeteer.launch({
-      headless: 'new',
-      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
-      args
-    });
-    const p = await b.newPage();
-    if (proxyCfg && proxyCfg.username && proxyCfg.password) {
-      await p.authenticate({ username: proxyCfg.username, password: proxyCfg.password });
-    }
-    await p.evaluateOnNewDocument(() => {
-      Object.defineProperty(navigator, 'webdriver', { get: () => false });
-    });
+  const openScreenshotPage = async (proxyStr) => {
+    const { page: p, context: ctx } = await createIsolatedPage(proxyStr);
     await p.setViewport({ width: 1280, height: 850, deviceScaleFactor: 1.5 });
-    await p.setUserAgent(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    );
-    return { browser: b, page: p };
+    return { context: ctx, page: p };
   };
 
-  let browser, page;
+  let context = null, page = null;
   try {
-    ({ browser, page } = await launchScreenshotBrowser(parsedProxy));
+    ({ context, page } = await openScreenshotPage(effectiveProxy));
 
     console.log(`[Screenshot] Membuka URL (${isDetailUrl ? 'Detail Produk' : 'Pencarian'}): ${url}${parsedProxy ? ` (via proxy ${parsedProxy.raw})` : ''}`);
     let navSuccess = false;
@@ -1692,8 +1724,9 @@ app.post('/api/survey/screenshot', async (req, res) => {
     // Jika gagal lewat proxy (proxy lambat/mati/SOCKS4 tidak tembus), otomatis coba ulang tanpa proxy
     if (!navSuccess && parsedProxy) {
       console.warn(`[Screenshot] Proxy ${parsedProxy.raw} gagal memuat halaman. Mencoba ulang koneksi langsung tanpa proxy...`);
-      try { await browser.close(); } catch {}
-      ({ browser, page } = await launchScreenshotBrowser(null));
+      await closePage(context);
+      context = null;
+      ({ context, page } = await openScreenshotPage(null));
       try {
         await navigateAndWait(page, 18000);
         navSuccess = true;
@@ -1910,16 +1943,14 @@ app.post('/api/survey/screenshot', async (req, res) => {
       await page.screenshot({ path: screenshotPath, fullPage: false });
     }
 
-    await browser.close();
     console.log(`[Screenshot] Berhasil disimpan & cropped: manual_${jobId}.png`);
 
     res.json({ success: true, img: `/screenshots/manual_${jobId}.png` });
   } catch (err) {
-    if (browser) {
-      try { await browser.close(); } catch {}
-    }
     console.error('Manual screenshot error:', err);
     res.status(500).json({ success: false, error: err.message });
+  } finally {
+    if (context) await closePage(context);
   }
 });
 
@@ -2323,7 +2354,7 @@ app.get('/api/survey/sirup/:satkerId', async (req, res) => {
       res.json(data);
     } catch (parseErr) {
       console.error(`[SIRUP] Error parsing JSON. Response body starts with: \n\n${text.substring(0, 1000)}`);
-      await page.screenshot({ path: `/app/screenshots/sirup-error-${Date.now()}.png` });
+      await page.screenshot({ path: path.join(screenshotDir, `sirup-error-${Date.now()}.png`) });
       throw new Error(`Invalid JSON received: ${parseErr.message}`);
     }
   } catch (err) {

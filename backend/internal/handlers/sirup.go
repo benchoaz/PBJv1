@@ -6,12 +6,20 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
+
+func getSurveyServiceURL() string {
+	if u := strings.TrimRight(os.Getenv("SURVEY_SERVICE_URL"), "/"); u != "" {
+		return u
+	}
+	return "http://127.0.0.1:3001"
+}
 
 // SirupPackage represents a parsed package from LKPP SIRUP
 type SirupPackage struct {
@@ -164,7 +172,7 @@ func (h *SirupHandler) GetSirupPackages(w http.ResponseWriter, r *http.Request) 
 
 	// ── Layer 2: Survey-service (Puppeteer) ───────────────────────────────────
 	if useFallback {
-		lkppURL := fmt.Sprintf("http://127.0.0.1:3001/api/survey/sirup/%s?tahun=%s", satkerID, tahun)
+		lkppURL := fmt.Sprintf("%s/api/survey/sirup/%s?tahun=%s", getSurveyServiceURL(), satkerID, tahun)
 		req, err2 := http.NewRequest(http.MethodGet, lkppURL, nil)
 		if err2 == nil {
 			client := &http.Client{Timeout: 60 * time.Second}
@@ -484,7 +492,7 @@ func (h *SirupHandler) GetSirupPackageByID(w http.ResponseWriter, r *http.Reques
 	}
 
 	// 4. Jika tetap tidak ada, hubungi survey-service proxy sebagai last resort
-	lkppURL := fmt.Sprintf("http://127.0.0.1:3001/api/survey/sirup/package/%s", paketID)
+	lkppURL := fmt.Sprintf("%s/api/survey/sirup/package/%s", getSurveyServiceURL(), paketID)
 	req, err := http.NewRequest(http.MethodGet, lkppURL, nil)
 	if err != nil {
 		http.Error(w, "Gagal membuat request ke LKPP proxy: "+err.Error(), http.StatusInternalServerError)

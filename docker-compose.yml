@@ -32,6 +32,9 @@ services:
       - JWT_EXPIRES_IN=${JWT_EXPIRES_IN}
       - PORT=8081
       - DPA_PARSER_URL=http://localhost:8000
+      - SCREENSHOT_DIR=/app/screenshots
+    volumes:
+      - ./frontend/public/screenshots:/app/screenshots
     restart: unless-stopped
 
   db:
@@ -73,7 +76,7 @@ services:
     environment:
       - REDIS_HOST=localhost
       - REDIS_PORT=6379
-      - PUPPETEER_EXECUTABLE_PATH=/home/pptruser/.cache/puppeteer/chrome/linux-149.0.7827.22/chrome-linux64/chrome
+      - PUPPETEER_EXECUTABLE_PATH=/home/pptruser/.cache/puppeteer/chrome/linux-158.0.8127.91/chrome-linux64/chrome
     volumes:
       - ./frontend/public/screenshots:/app/screenshots
       - ./survey-service/server.js:/app/server.js

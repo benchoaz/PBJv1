@@ -19,6 +19,7 @@ type AIRefineTextRequest struct {
 	Mode             string `json:"mode"`              // "refine" (default) atau "suggest"
 	AIProvider       string `json:"ai_provider"`
 	AIKey            string `json:"ai_key"`
+	TestOnly         bool   `json:"test_only"`
 }
 
 type AIRefineTextResponse struct {
@@ -92,7 +93,13 @@ Hasilkan JSON persis seperti ini:
 }
 Output HANYA JSON murni tanpa blok markdown.`, req.Context, req.TemplateName, req.TemplateID, req.TemplateCategory, req.PackageName, templateGuideline, taskSection)
 
-	aiResponse, err := callAIWithFallback(h.db, req.AIProvider, req.AIKey, prompt)
+	var aiResponse string
+	var err error
+	if req.TestOnly || req.Context == "Test Koneksi" {
+		aiResponse, err = callSingleAIProvider(req.AIProvider, req.AIKey, prompt)
+	} else {
+		aiResponse, err = callAIWithFallback(h.db, req.AIProvider, req.AIKey, prompt)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

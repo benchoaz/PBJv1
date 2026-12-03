@@ -31,7 +31,10 @@ func UploadScreenshot(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	// Ensure the directory exists
-	uploadDir := "/home/beni/PBJ/frontend/public/screenshots"
+	uploadDir := os.Getenv("SCREENSHOT_DIR")
+	if uploadDir == "" {
+		uploadDir = filepath.Join(".", "screenshots")
+	}
 	if err := os.MkdirAll(uploadDir, os.ModePerm); err != nil {
 		http.Error(w, "Unable to create upload directory", http.StatusInternalServerError)
 		return

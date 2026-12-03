@@ -53,9 +53,9 @@ const PROVIDERS = {
     logo: '🌪️',
     desc: 'Model open-weight andal untuk klasifikasi dokumen dinas.',
     url: 'https://console.mistral.ai/api-keys/',
-    prefix: 'sk-',
-    placeholder: 'sk-...',
-    help: 'Mistral Large untuk performa maksimal.'
+    prefix: '',
+    placeholder: 'mstrl_... atau API Key Mistral',
+    help: 'Mistral Large / Small untuk performa maksimal.'
   },
   cohere: {
     id: 'cohere',
@@ -268,7 +268,8 @@ export default function OcrApiKeyManager() {
               raw_text: 'tes koneksi api key',
               context: 'Test Koneksi',
               ai_provider: providerId,
-              ai_key: keyValue
+              ai_key: keyValue,
+              test_only: true
             }),
             signal: AbortSignal.timeout(20000)
           });
@@ -371,7 +372,8 @@ export default function OcrApiKeyManager() {
             raw_text: 'tes koneksi api key',
             context: 'Test Koneksi',
             ai_provider: providerId,
-            ai_key: key
+            ai_key: key,
+            test_only: true
           }),
           signal: AbortSignal.timeout(20000)
         });
@@ -474,10 +476,25 @@ export default function OcrApiKeyManager() {
               Kelola kunci API AI Anda secara lokal. Kunci disimpan aman di browser masing-masing PPK demi efisiensi biaya kuota dan kebebasan penggunaan model AI.
             </p>
           </div>
-          <div className="text-right">
+          <div className="text-right flex items-center gap-2">
+            {Object.keys(apiKeys).length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  for (const pid of Object.keys(apiKeys)) {
+                    await handleTestExistingKey(pid);
+                  }
+                }}
+                disabled={!!testingId}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-indigo-600 hover:bg-indigo-700 text-white transition-all disabled:opacity-50"
+              >
+                {testingId ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                Test Semua Aktif
+              </button>
+            )}
             <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-full ${Object.keys(apiKeys).length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${Object.keys(apiKeys).length > 0 ? 'bg-emerald-500' : 'bg-slate-400'}`}></span>
-              {Object.keys(apiKeys).length > 0 ? 'Multi-Engine Aktif' : 'Belum Terhubung'}
+              {Object.keys(apiKeys).length > 0 ? `Multi-Engine Aktif (${Object.keys(apiKeys).length})` : 'Belum Terhubung'}
             </span>
           </div>
         </div>
@@ -601,7 +618,7 @@ export default function OcrApiKeyManager() {
                           type="button"
                           onClick={() => saveKey(p.id)}
                           disabled={isTesting || !currentVal}
-                          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white disabled:opacity-50 disabled:hover:bg-slate-900 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
+                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 disabled:hover:bg-indigo-600 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
                         >
                           {isTesting ? (
                             <>

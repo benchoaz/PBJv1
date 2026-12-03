@@ -132,6 +132,11 @@ func main() {
 	mux.HandleFunc("GET /api/vendor-locations", vendorLocationHandler.GetAll)
 	mux.HandleFunc("POST /api/vendor-locations", vendorLocationHandler.SetLocation)
 
+	// DSS Distance & Logistics Evaluation Routes
+	dssDistanceHandler := handlers.NewDSSDistanceHandler(gormDB)
+	mux.HandleFunc("OPTIONS /api/dss/evaluate-distance", dssDistanceHandler.Options)
+	mux.HandleFunc("POST /api/dss/evaluate-distance", dssDistanceHandler.Evaluate)
+
 	mux.HandleFunc("GET /api/projects", projectHandler.GetAll)
 	mux.HandleFunc("GET /api/projects/{id}", projectHandler.GetByID)
 	mux.HandleFunc("POST /api/projects", projectHandler.Create)

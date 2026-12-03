@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 // callOpenAICompatibleAPI is a generic helper for any OpenAI-compatible chat completion API.
@@ -28,7 +29,7 @@ func callOpenAICompatibleAPI(url, model, apiKey, prompt string) (string, error) 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: 25 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

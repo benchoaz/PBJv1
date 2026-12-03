@@ -5,6 +5,7 @@ import BahpDocument from './pp/BahpDocument'
 import { BAHP_TEMPLATE_TYPES, VALIDASI_CONFIG } from './pp/BahpTemplates'
 import { dialog } from '../utils/dialog'
 import InaprocTaxHelper from './common/InaprocTaxHelper'
+import VendorDistanceBadge from './common/VendorDistanceBadge'
 
 export default function ProcurementPanel() {
   const { user } = useAuth()
@@ -1898,6 +1899,14 @@ export default function ProcurementPanel() {
                             placeholder="Ketik nama vendor..."
                             value={vendor}
                             onChange={e => handleNegotiationChange(item.no, 'vendor', e.target.value)}
+                          />
+                          <VendorDistanceBadge
+                            vendorName={vendor}
+                            postalCode={nego.vendorPostalCode || ''}
+                            province={nego.vendorProvince || ''}
+                            subdistrict={nego.location || ''}
+                            itemName={item.name}
+                            targetLocation={submittedPack?.tempat || submittedPack?.dppSpecs?.tempat || user?.department || submittedPack?.department || 'Kab. Probolinggo'}
                           />
                         </td>
                         <td className="p-4 text-right">

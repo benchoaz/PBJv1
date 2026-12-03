@@ -3,6 +3,7 @@ import { usePPK } from './PPKContext';
 import { DEFAULT_TEMPLATES } from '../../utils/defaultTemplates';
 import { Save, Search, RefreshCw, Camera, Sparkles, CheckCircle2, XCircle, AlertTriangle, Loader2, Check, FileText, ClipboardList, Edit3, Store, Globe, LayoutGrid, Clock, Trash2, Upload, Clipboard, Image, Calculator, Copy, ShieldCheck, TrendingDown } from 'lucide-react';
 import InaprocTaxHelper from '../common/InaprocTaxHelper';
+import VendorDistanceBadge from '../common/VendorDistanceBadge';
 import { dialog } from '../../utils/dialog';
 import { getTimeConfigForPackage, getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
 import { formatTitleCase } from '../../config/maintenanceConfig';
@@ -105,6 +106,14 @@ export default function Step3RincianHPS() {
   const [copiedDppKey, setCopiedDppKey] = useState(null);
   const [expandedTaxRows, setExpandedTaxRows] = useState({});
   const [isValidatingPpn, setIsValidatingPpn] = useState(false);
+
+  const dssTargetLocation = useMemo(() => {
+    const tempat = (dppSpecs?.tempat || '').trim();
+    if (tempat) return tempat;
+    const kopAddr = (docSettings?.alamatLengkap || '').trim();
+    if (kopAddr && !kopAddr.toLowerCase().startsWith('alamat kantor opd')) return kopAddr;
+    return currentUser?.department || searchLocations || 'Kab. Probolinggo';
+  }, [dppSpecs?.tempat, docSettings?.alamatLengkap, currentUser?.department]);
 
   const isItemPpnExempt = (itemName) => {
     if (!ppnExemptItems) return false;
@@ -2383,6 +2392,17 @@ export default function Step3RincianHPS() {
                                           <a href={surveyItem.vendorLink} target="_blank" rel="noopener noreferrer" className="text-[9px] text-indigo-650 hover:text-indigo-850 underline font-medium">Tautan Toko</a>
                                         )}
                                       </div>
+                                      <VendorDistanceBadge
+                                        vendorName={formatCleanVendor(surveyItem.vendor)}
+                                        vendorLink={surveyItem.vendorLink || surveyItem.link || ''}
+                                        postalCode={surveyItem.vendorPostalCode || ''}
+                                        province={surveyItem.vendorProvince || ''}
+                                        subdistrict={surveyItem.location || vendorLocationMap[(surveyItem.vendor || '').toUpperCase().trim()] || ''}
+                                        vendorType={surveyItem.vendorType || ''}
+                                        itemName={item.name}
+                                        targetLocation={dssTargetLocation}
+                                        comparators={surveyItem.comparators || []}
+                                      />
                                       {(() => {
                                         const location = (comparisons[surveyItem.id] && comparisons[surveyItem.id].lokasi) 
                                            || (surveyItem.vendor && vendorLocationMap[surveyItem.vendor.toUpperCase().trim()]) 
@@ -3211,6 +3231,17 @@ export default function Step3RincianHPS() {
                                                     className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[9px]"
                                                   />
                                                 </div>
+                                                <VendorDistanceBadge
+                                                  vendorName={formatCleanVendor(p.vendor)}
+                                                  vendorLink={p.vendorLink || p.link || ''}
+                                                  postalCode={p.vendorPostalCode || ''}
+                                                  province={p.vendorProvince || ''}
+                                                  subdistrict={(comparisons[p.id] && comparisons[p.id].lokasi) || p.location || vendorLocationMap[(p.vendor || '').toUpperCase().trim()] || ''}
+                                                  vendorType={p.vendorType || ''}
+                                                  itemName={p.name}
+                                                  targetLocation={dssTargetLocation}
+                                                  comparators={p.comparators || []}
+                                                />
                                               </div>
                                             </div>
                                           )}
@@ -3842,6 +3873,17 @@ export default function Step3RincianHPS() {
                                         className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-[9px]"
                                       />
                                     </div>
+                                    <VendorDistanceBadge
+                                      vendorName={formatCleanVendor(p.vendor)}
+                                      vendorLink={p.vendorLink || p.link || ''}
+                                      postalCode={p.vendorPostalCode || ''}
+                                      province={p.vendorProvince || ''}
+                                      subdistrict={(comparisons[p.id] && comparisons[p.id].lokasi) || p.location || vendorLocationMap[(p.vendor || '').toUpperCase().trim()] || ''}
+                                      vendorType={p.vendorType || ''}
+                                      itemName={p.name}
+                                      targetLocation={dssTargetLocation}
+                                      comparators={p.comparators || []}
+                                    />
                                   </div>
                                 </div>
                               </div>
