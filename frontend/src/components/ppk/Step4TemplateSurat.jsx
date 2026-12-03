@@ -189,7 +189,8 @@ export default function Step4TemplateSurat() {
     tanggalSurat, setTanggalSurat,
     selectedTplId, setSelectedTplId, autoComparator,
     selectedNdTplId, setSelectedNdTplId,
-    comparisons, currentProjectId, status, loadProjectData, handleSimpanPaket, namaAcara
+    comparisons, currentProjectId, status, loadProjectData, handleSimpanPaket, namaAcara,
+    hasUnsavedChanges, autoSaveStatus, lastSavedAt
   } = usePPK();
 
   // Load daftar user dari backend atau fallback cache lokal agar data PP & PPK selalu akurat
@@ -369,6 +370,55 @@ export default function Step4TemplateSurat() {
     }
   };
 
+
+  const handleMarkPackageComplete = async () => {
+    if (!selectedPack) return;
+    const ok = confirm(
+      'Tandai paket ini SELESAI (Dokumen Lengkap)?\n\n' +
+      'Pastikan DPP, Nota Dinas, dan BAHP sudah sesuai. Nama PPK & Pejabat Pengadaan pada dokumen cetak tetap terpisah sesuai SK masing-masing.'
+    );
+    if (!ok) return;
+
+    setIsFinalizing(true);
+    try {
+      if (handleSimpanPaket) {
+        await handleSimpanPaket(true);
+      }
+      const targetId = currentProjectId || localStorage.getItem('pbj_current_project_id');
+      if (!targetId) {
+        throw new Error('Paket belum tersimpan. Silakan klik Simpan Paket terlebih dahulu.');
+      }
+      const res = await fetch(`/api/projects/${targetId}/finalize`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Role': currentUser?.role || '',
+          'X-User-Satker': currentUser?.idSatker || ''
+        }
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      const statusRes = await fetch(`/api/projects/${targetId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Selesai' })
+      });
+      if (!statusRes.ok) {
+        const errData = await statusRes.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${statusRes.status}`);
+      }
+      if (loadProjectData) {
+        await loadProjectData(targetId);
+      }
+      alert('✅ Paket berhasil ditandai SELESAI (Final) dan masuk ke Laporan Realisasi!');
+    } catch (err) {
+      alert('Gagal menyelesaikan paket: ' + err.message);
+    } finally {
+      setIsFinalizing(false);
+    }
+  };
 
   const enhanceDPPTextWithAI = async (field, currentText) => {
     const isSuggestMode = !currentText || !currentText.trim();
@@ -1842,13 +1892,51 @@ export default function Step4TemplateSurat() {
                   </div>
                   
                   {/* Action Buttons Step 4 */}
-                  <div className="flex justify-end mt-8 border-t border-slate-200 pt-6 print:hidden">
-                    <button
-                      onClick={() => setStep(5)}
-                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all flex items-center gap-2"
-                    >
-                      Lanjut ke TTE & Pengiriman &rarr;
-                    </button>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-8 border-t border-slate-200 pt-6 print:hidden">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {autoSaveStatus === 'saving' ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Menyimpan perubahan ke database...
+                        </span>
+                      ) : hasUnsavedChanges ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 font-semibold">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                          Ada perubahan belum disimpan — klik Simpan Paket
+                        </span>
+                      ) : autoSaveStatus === 'saved' && lastSavedAt ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Tersimpan otomatis ({new Date(lastSavedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })})
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2.5">
+                      {status !== 'Selesai' && !String(status || '').startsWith('Selesai') ? (
+                        <button
+                          type="button"
+                          onClick={handleMarkPackageComplete}
+                          disabled={isFinalizing}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                          title="Tandai paket selesai setelah DPP, Nota Dinas, dan BAHP lengkap"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          {isFinalizing ? 'Menyelesaikan...' : 'Tandai Paket Selesai (Dokumen Lengkap)'}
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Paket Sudah Selesai
+                        </span>
+                      )}
+                      <button
+                        onClick={() => setStep(5)}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all flex items-center gap-2"
+                      >
+                        Lanjut ke TTE & Pengiriman &rarr;
+                      </button>
+                    </div>
                   </div>
                   </div>
               )}

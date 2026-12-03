@@ -84,7 +84,7 @@ Ubah status PPN menjadi "Bebas/Tidak Dikenakan PPN" (Nilai PPN = 0, tarif = 0%%,
 - Alasan Hukum: Makanan dan minuman yang disajikan oleh restoran, hotel, warung, dan sejenisnya serta jasa boga/catering merupakan objek Pajak Barang dan Jasa Tertentu (PBJT) daerah, sehingga Dikecualikan dari Objek PPN Pusat untuk menghindari pajak ganda (Pasal 4A UU PPN jo. UU HKPD No. 1/2022).
 
 PERHATIAN: Barang fisik/wadah (contoh: kotak plastik mika kosong, styrofoam, dus kosong, tumbler, piring) atau makanan olahan kemasan pabrikan industri retail yang tahan lama TETAP DIKENAKAN PPN (BKP Umum).
-KHUSUSNYA: Air mineral dalam kemasan botol/galon (Aqua, Le Minerale, Club, dll.), minuman botol kemasan (Teh Botol, jus kemasan, softdrink), dan produk FMCG retail lainnya TETAP DIKENAKAN PPN 12% (BKP Umum) meskipun dibeli pada rekening belanja makan minum, karena produk ini adalah produk industri retail bukan jasa boga/catering. Hanya makanan/minuman yang disiapkan/disajikan langsung oleh vendor jasa boga/katering/restoran yang bebas PPN.
+KHUSUSNYA: Air mineral dalam kemasan botol/galon (Aqua, Le Minerale, Club, dll.), minuman botol kemasan (Teh Botol, jus kemasan, softdrink), dan produk FMCG retail lainnya TETAP DIKENAKAN PPN 12%% (BKP Umum) meskipun dibeli pada rekening belanja makan minum, karena produk ini adalah produk industri retail bukan jasa boga/catering. Hanya makanan/minuman yang disiapkan/disajikan langsung oleh vendor jasa boga/katering/restoran yang bebas PPN.
 
 Data Item:
 - Nama Barang: "%s"

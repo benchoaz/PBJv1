@@ -10,6 +10,7 @@ const STATUS_CONFIG = {
   'Disetujui PP':            { color: 'text-emerald-700 bg-emerald-50 border-emerald-200', dot: 'bg-emerald-400', label: 'Disetujui PP' },
   'Menunggu TTD PPK':        { color: 'text-orange-700 bg-orange-50 border-orange-200', dot: 'bg-orange-400',  label: 'Menunggu TTD PPK' },
   'Menunggu Arsip Inaproc':  { color: 'text-teal-700 bg-teal-50 border-teal-200',       dot: 'bg-teal-500',     label: 'Menunggu Arsip Inaproc' },
+  'Selesai':                 { color: 'text-emerald-700 bg-emerald-50 border-emerald-200', dot: 'bg-emerald-500', label: 'Selesai' },
   'Selesai (Arsip Lengkap)': { color: 'text-violet-700 bg-violet-50 border-violet-200', dot: 'bg-violet-400', label: 'Selesai' },
 }
 
@@ -301,8 +302,8 @@ export default function ProjectList() {
   const visibleProjects = user?.role === 'PP' ? projects.filter(p => p.status !== 'Draft') : projects;
 
   const statusList = user?.role === 'PP' 
-    ? ['Semua', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)'] 
-    : ['Semua', 'Draft', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai (Arsip Lengkap)'];
+    ? ['Semua', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai', 'Selesai (Arsip Lengkap)'] 
+    : ['Semua', 'Draft', 'Terkirim ke PP', 'Disetujui PP', 'Menunggu TTD PPK', 'Menunggu Arsip Inaproc', 'Selesai', 'Selesai (Arsip Lengkap)'];
 
   const filtered = visibleProjects.filter(p => {
     const matchStatus = filterStatus === 'Semua' || p.status === filterStatus
@@ -658,11 +659,7 @@ export default function ProjectList() {
                               if (user?.role === 'PP') {
                                 navigate(`/pp/panel?paketId=${project.id}`)
                               } else {
-                                if (['Selesai', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)', 'Selesai (Adendum)'].includes(project.status)) {
-                                  handleOpenArchive(project)
-                                } else {
-                                  navigate(`/ppk/persiapan?paketId=${project.id}`)
-                                }
+                                navigate(`/ppk/persiapan?paketId=${project.id}`)
                               }
                             }}
                             title={isLocked ? 'Lihat Arsip DPP' : 'Edit Dokumen'}
@@ -809,11 +806,7 @@ export default function ProjectList() {
                         if (user?.role === 'PP') {
                           navigate(`/pp/panel?paketId=${project.id}`)
                         } else {
-                          if (['Selesai', 'Selesai (Arsip Lengkap)', 'Selesai (Arsip Belum Lengkap)', 'Selesai (Adendum)'].includes(project.status)) {
-                            handleOpenArchive(project)
-                          } else {
-                            navigate(`/ppk/persiapan?paketId=${project.id}`)
-                          }
+                          navigate(`/ppk/persiapan?paketId=${project.id}`)
                         }
                       }}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 border border-slate-200 text-slate-600 hover:border-indigo-300 hover:text-indigo-600 text-[11px] font-semibold py-2 rounded-lg transition-all"

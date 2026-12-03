@@ -185,8 +185,11 @@ export function PPKProvider({ children }) {
   const [justifications, setJustifications] = useState(() => { const s = localStorage.getItem('pbj_justifications'); return s ? JSON.parse(s) : {}; });
   const [autoComparator, setAutoComparator] = useState(() => localStorage.getItem('pbj_auto_comparator') === 'true');
   
-  // Loading states
+  // Loading & save states
   const [isUpdating, setIsUpdating] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [lastSavedAt, setLastSavedAt] = useState(null);
   const [surveyLoading, setSurveyLoading] = useState(false);
   const [surveyData, setSurveyData] = useState(() => { const s = localStorage.getItem('pbj_survey_data'); return s ? JSON.parse(s) : null; });
   const [surveyLogs, setSurveyLogs] = useState([]);
@@ -782,6 +785,7 @@ export function PPKProvider({ children }) {
     
     try {
       isSavingRef.current = true;
+      setAutoSaveStatus('saving');
       if (!silent) setIsUpdating(true);
       let totalPagu = 0;
       if (selectedPack && selectedPack.pagu) {
@@ -867,12 +871,17 @@ export function PPKProvider({ children }) {
         currentProjectIdRef.current = newId;
         localStorage.setItem('pbj_current_project_id', newId);
       }
+
+      setHasUnsavedChanges(false);
+      setAutoSaveStatus('saved');
+      setLastSavedAt(new Date());
       
       if (!silent) {
         alert(activeProjectId ? '✅ Draft DPP berhasil diperbarui di Database Sentral!' : '✅ Draft DPP berhasil disimpan ke Database Sentral!');
       }
     } catch (e) {
       console.error('Simpan paket error:', e);
+      setAutoSaveStatus('error');
       if (!silent) {
         alert('Gagal menyimpan ke database: ' + e.message + '\n\n(Data tetap tersimpan di localStorage browser Anda)');
       }
@@ -882,14 +891,31 @@ export function PPKProvider({ children }) {
     }
   };
 
-  // Auto-save silently hanya untuk paket yang SUDAH pernah disimpan (punya currentProjectId).
-  // Paket baru tidak akan otomatis masuk ke Daftar Paket sebelum user menekan tombol "Simpan Paket".
+  // Peringatan browser jika ada perubahan yang belum tersimpan ke database sentral
   useEffect(() => {
-    if (currentProjectIdRef.current && status === 'Draft' && step > 1 && (selectedPack || Object.keys(dpaRincian).length > 0)) {
-      const timer = setTimeout(() => {
-        handleSimpanPaket(true);
-      }, 1500);
-      return () => clearTimeout(timer);
+    const handleBeforeUnload = (e) => {
+      if (hasUnsavedChanges && step > 1) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges, step]);
+
+  // Auto-save silently hanya untuk paket yang SUDAH pernah disimpan (punya currentProjectId).
+  // Untuk paket baru yang belum pernah diklik "Simpan Paket", tandai hasUnsavedChanges = true agar user diperingatkan.
+  useEffect(() => {
+    if (step > 1 && (selectedPack || Object.keys(dpaRincian).length > 0)) {
+      if (currentProjectIdRef.current && status === 'Draft') {
+        setHasUnsavedChanges(true);
+        const timer = setTimeout(() => {
+          handleSimpanPaket(true);
+        }, 1500);
+        return () => clearTimeout(timer);
+      } else if (!currentProjectIdRef.current) {
+        setHasUnsavedChanges(true);
+      }
     }
   }, [step, surveyData, dpaRincian, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, dppSpecs, isHpsExemptSelected, comparisons, justifications, autoComparator, status, selectedTplId, packageMetadata, namaAcara, tanggalSurat, selectedNdTplId, techSpecs, ppnExemptItems]);
 
@@ -930,7 +956,8 @@ export function PPKProvider({ children }) {
     activeDocPreview, setActiveDocPreview,
     resetAll, silentReset, handleSimpanPaket, loadProjectData, currentUser,
     tanggalSurat, setTanggalSurat,
-    currentProjectId, status
+    currentProjectId, status, setStatus,
+    hasUnsavedChanges, autoSaveStatus, lastSavedAt
   , getPackageItems};
 
   return <PPKContext.Provider value={value}>{children}</PPKContext.Provider>;

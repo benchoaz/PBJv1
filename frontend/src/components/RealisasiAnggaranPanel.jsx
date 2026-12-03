@@ -7,8 +7,9 @@ export default function RealisasiAnggaranPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [methodFilter, setMethodFilter] = useState('Semua');
 
-  const fetchData = async () => {
+  const fetchData = async (selectedMethod = methodFilter) => {
     setLoading(true);
     setError(null);
     try {
@@ -21,7 +22,8 @@ export default function RealisasiAnggaranPanel() {
         headers['X-User-Satker'] = user.idSatker || '';
       }
       
-      const res = await fetch('/api/reports/absorption', { headers });
+      const qs = selectedMethod && selectedMethod !== 'Semua' ? `?method=${encodeURIComponent(selectedMethod)}` : '';
+      const res = await fetch(`/api/reports/absorption${qs}`, { headers });
       if (!res.ok) {
         throw new Error(`Server returned status ${res.status}`);
       }
@@ -36,8 +38,8 @@ export default function RealisasiAnggaranPanel() {
   };
 
   useEffect(() => {
-    fetchData();
-  }, [user]);
+    fetchData(methodFilter);
+  }, [user, methodFilter]);
 
   const formatRupiah = (val) => {
     return 'Rp ' + Number(val || 0).toLocaleString('id-ID', { minimumFractionDigits: 0 });
@@ -89,9 +91,26 @@ export default function RealisasiAnggaranPanel() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-200 pb-5 print:hidden">
         <div>
           <h1 className="text-2xl font-bold text-slate-800 tracking-tight">Laporan Realisasi Anggaran</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Data realisasi belanja berdasarkan paket-paket pengadaan barang/jasa yang telah berstatus selesai.
+          <p className="text-xs text-slate-500 mt-1">
+            Menampilkan realisasi paket berstatus selesai pada sistem ({methodFilter === 'Semua' ? 'Semua Metode' : `Fokus: ${methodFilter}`}).
+            {methodFilter === 'E-Purchasing' && ' Belanja Pengadaan Langsung & Dikecualikan di luar katalog tidak termasuk dalam angka ini.'}
           </p>
+          <div className="flex flex-wrap items-center gap-1.5 mt-3">
+            {['Semua', 'E-Purchasing', 'Pengadaan Langsung', 'Dikecualikan'].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMethodFilter(m)}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
+                  methodFilter === m
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {m === 'Semua' ? 'Semua Metode' : m}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex gap-2">
           <button
@@ -179,6 +198,33 @@ export default function RealisasiAnggaranPanel() {
           </div>
         </div>
       </div>
+
+      {/* Ringkasan per Metode Pengadaan */}
+      {Array.isArray(data?.by_method) && data.by_method.length > 0 && (
+        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+            Rekap per Metode Pengadaan:
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {data.by_method.map((m) => (
+              <button
+                key={m.method}
+                type="button"
+                onClick={() => setMethodFilter(m.method)}
+                className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-2 transition-all cursor-pointer ${
+                  methodFilter === m.method
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-800 font-bold'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <span className="font-semibold">{m.method}:</span>
+                <span className="font-mono font-bold text-emerald-700">{formatRupiah(m.total_realisasi)}</span>
+                <span className="text-[10px] text-slate-400">({m.package_count} pkt)</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Visual Progress bar list per Kegiatan */}
       {breakdown.length > 0 && (
