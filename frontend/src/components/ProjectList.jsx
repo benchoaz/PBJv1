@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { getMethodBadgeInfo } from '../utils/methodBadge'
-import { calculateLineTotalInaproc } from '../utils/ppnDetector'
+import { computeNegotiatedFromData, isAgreedOrLockedStatus } from '../utils/agreedSnapshot'
 
 const STATUS_CONFIG = {
   'Draft':                   { color: 'text-sky-700 bg-sky-50 border-sky-200',         dot: 'bg-sky-400',      label: 'Draft' },
+  'Final':                   { color: 'text-indigo-700 bg-indigo-50 border-indigo-200', dot: 'bg-indigo-500',   label: 'Final / Terkunci' },
   'Terkirim ke PP':          { color: 'text-amber-700 bg-amber-50 border-amber-200',   dot: 'bg-amber-400',    label: 'Terkirim ke PP' },
   'Disetujui PP':            { color: 'text-emerald-700 bg-emerald-50 border-emerald-200', dot: 'bg-emerald-400', label: 'Disetujui PP' },
   'Menunggu TTD PPK':        { color: 'text-orange-700 bg-orange-50 border-orange-200', dot: 'bg-orange-400',  label: 'Menunggu TTD PPK' },
@@ -19,93 +20,47 @@ const fmt = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID')
 /**
  * Menghitung nilai HPS dan Harga Tawar (Negosiasi) untuk satu paket.
  * Pengurang anggaran (budgetUsed) hanya dihitung jika harga tawar sudah disepakati.
+ * Jika paket sudah memiliki agreedSnapshot (pernah disepakati) lalu dibuka/diubah lagi (Draft)
+ * dan user belum klik sepakat, tetap gunakan harga dari agreedSnapshot awal.
  */
-function getProjectFinancials(parsedData = {}) {
-  const hpsTotal = parseFloat(parsedData.hpsValue || 0) || 0;
-  const negMap = parsedData.negotiatedPrices || {};
-  const beforeTaxMap = parsedData.negotiatedBeforeTaxPrices || {};
-  const exemptMap = parsedData.ppnExemptItems || {};
-  const noSirup = parsedData?.selectedPack?.noSirup;
-
-  // Kumpulkan daftar rincian item dari dpaRincian (prioritaskan nosirup_<id> atau linkedRekening/mak)
-  const rincianList = [];
-  if (parsedData.dpaRincian) {
-    const preferredKey =
-      (parsedData?.selectedPack?.linkedRekening && parsedData.dpaRincian[parsedData.selectedPack.linkedRekening] ? parsedData.selectedPack.linkedRekening : null) ||
-      (parsedData?.selectedPack?.mak && parsedData.dpaRincian[parsedData.selectedPack.mak] ? parsedData.selectedPack.mak : null) ||
-      (noSirup && parsedData.dpaRincian[`nosirup_${noSirup}`] ? `nosirup_${noSirup}` : null);
-
-    if (preferredKey && Array.isArray(parsedData.dpaRincian[preferredKey])) {
-      rincianList.push(...parsedData.dpaRincian[preferredKey]);
-    } else {
-      Object.values(parsedData.dpaRincian).forEach((arr) => {
-        if (Array.isArray(arr)) rincianList.push(...arr);
-      });
+function getProjectFinancials(parsedData = {}, projectStatus = '') {
+  const snap = parsedData?.agreedSnapshot;
+  if (snap) {
+    const hpsTotal = parseFloat(snap.hpsTotal ?? snap.hpsValue ?? parsedData.hpsValue ?? 0) || 0;
+    const snapAgreed = parseFloat(snap.agreedTotal || 0) || 0;
+    if (snapAgreed > 0) {
+      return {
+        hpsTotal,
+        negotiatedTotal: snapAgreed,
+        hasNegotiated: true,
+        budgetUsed: snapAgreed,
+      };
     }
+    const snapCalc = computeNegotiatedFromData({ ...parsedData, ...snap });
+    return {
+      hpsTotal,
+      negotiatedTotal: snapCalc.negotiatedTotal,
+      hasNegotiated: snapCalc.hasNegotiated,
+      budgetUsed: snapCalc.hasNegotiated ? snapCalc.negotiatedTotal : 0,
+    };
   }
 
-  const parseQtyVal = (val) => {
-    if (val === '' || val === null || val === undefined) return 0;
-    const n = parseFloat(val);
-    return isNaN(n) ? 0 : Math.max(0, n);
-  };
+  const hpsTotal = parseFloat(parsedData.hpsValue || 0) || 0;
+  if (!isAgreedOrLockedStatus(projectStatus)) {
+    return {
+      hpsTotal,
+      negotiatedTotal: 0,
+      hasNegotiated: false,
+      budgetUsed: 0,
+    };
+  }
 
-  const findQtyForName = (itemName) => {
-    const target = (itemName || '').toLowerCase();
-    const match = rincianList.find((r) => {
-      const rName = (r.nama || r.name || '').toLowerCase();
-      return rName && (rName === target || target.includes(rName) || rName.includes(target));
-    });
-    if (!match) return rincianList.length === 0 ? 1 : 0;
-    if (match.qty !== undefined) return parseQtyVal(match.qty);
-    if (match.volume !== undefined) return parseQtyVal(match.volume);
-    return 0;
-  };
-
-  let negotiatedTotal = 0;
-  let hasNegotiated = false;
-
-  const activeItems =
-    Array.isArray(parsedData.items) && parsedData.items.length > 0
-      ? parsedData.items.map((it) => ({
-          name: it.name,
-          qty: it.qty !== undefined ? parseQtyVal(it.qty) : parseQtyVal(it.volume),
-          fallbackPrice: parseFloat(it.price || 0) || 0,
-        }))
-      : Array.isArray(parsedData?.surveyData?.products) && parsedData.surveyData.products.length > 0
-        ? parsedData.surveyData.products.map((p) => ({
-            name: p.name,
-            qty: findQtyForName(p.name),
-            fallbackPrice: parseFloat((parsedData.hpsPrices && parsedData.hpsPrices[p.name]) || p.price || 0) || 0,
-          }))
-        : [];
-
-  activeItems.forEach((it) => {
-    if (it.qty <= 0) return;
-
-    const hasBeforeTax = beforeTaxMap[it.name] !== undefined && beforeTaxMap[it.name] !== null;
-    if (hasBeforeTax) {
-      const ppnEntry = exemptMap[it.name];
-      const isExempt = typeof ppnEntry === 'object' ? Boolean(ppnEntry?.isExempt) : Boolean(ppnEntry);
-      hasNegotiated = true;
-      negotiatedTotal += calculateLineTotalInaproc(beforeTaxMap[it.name], it.qty, isExempt).grandTotal;
-      return;
-    }
-
-    const negPrice = parseFloat(negMap[it.name]);
-    if (!isNaN(negPrice) && negPrice > 0) {
-      hasNegotiated = true;
-      negotiatedTotal += it.qty * negPrice;
-    } else {
-      negotiatedTotal += it.qty * it.fallbackPrice;
-    }
-  });
-
+  const legacyCalc = computeNegotiatedFromData(parsedData);
   return {
     hpsTotal,
-    negotiatedTotal: hasNegotiated ? negotiatedTotal : 0,
-    hasNegotiated,
-    budgetUsed: hasNegotiated ? negotiatedTotal : 0,
+    negotiatedTotal: legacyCalc.negotiatedTotal,
+    hasNegotiated: legacyCalc.hasNegotiated,
+    budgetUsed: legacyCalc.hasNegotiated ? legacyCalc.negotiatedTotal : 0,
   };
 }
 
@@ -324,7 +279,7 @@ export default function ProjectList() {
       if (!rupUtilization[noSirup]) {
         rupUtilization[noSirup] = { pagu: p.budget || 0, used: 0 };
       }
-      const fin = getProjectFinancials(parsedData);
+      const fin = getProjectFinancials(parsedData, p.status);
       rupUtilization[noSirup].used += fin.budgetUsed;
 
       if (!processedRups.has(noSirup)) {
@@ -599,7 +554,7 @@ export default function ProjectList() {
                           <span className="font-mono text-[13px] font-bold text-slate-700">{fmt(project.budget)}</span>
                         </div>
                         {parsedData?.selectedPack?.noSirup && rupUtilization[parsedData.selectedPack.noSirup] && (() => {
-                          const fin = getProjectFinancials(parsedData);
+                          const fin = getProjectFinancials(parsedData, project.status);
                           const util = rupUtilization[parsedData.selectedPack.noSirup];
                           const sisa = util.pagu - util.used;
                           return (
@@ -744,10 +699,11 @@ export default function ProjectList() {
             {filtered.map((project, idx) => {
               let parsedData = {}
               try { parsedData = JSON.parse(project.description || '{}') } catch (e) {}
-              const totalHps = parseFloat(parsedData?.hpsValue || 0) || 0;
+              const fin = getProjectFinancials(parsedData, project.status);
+              const totalHps = fin.hpsTotal;
               const pagu = project.budget || 0
-              const efisiensi = pagu - totalHps
-              const isLocked = project.status === 'Terkirim ke PP' || project.status === 'Selesai' || project.status === 'Selesai (Arsip Lengkap)' || project.status === 'Selesai (Arsip Belum Lengkap)' || project.status === 'Selesai (Adendum)' || project.status === 'Verifikasi Adendum oleh PP' || project.status === 'Adendum Disetujui PP'
+              const efisiensi = pagu - (fin.hasNegotiated ? fin.negotiatedTotal : totalHps)
+              const isLocked = isAgreedOrLockedStatus(project.status)
               const cfg = STATUS_CONFIG[project.status] || STATUS_CONFIG['Draft']
 
               return (

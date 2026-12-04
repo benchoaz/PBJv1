@@ -7,6 +7,7 @@ import Step3RincianHPS from './ppk/Step3RincianHPS';
 import Step4TemplateSurat from './ppk/Step4TemplateSurat';
 import Step5Review from './ppk/Step5Review';
 import { useAuth } from '../hooks/useAuth';
+import { ensureAgreedSnapshotOnUnlock } from '../utils/agreedSnapshot';
 
 function ProcurementPreparationContent() {
   const { user } = useAuth();
@@ -101,10 +102,19 @@ function ProcurementPreparationContent() {
               }
               if (!window.confirm('Apakah Anda yakin ingin membuka kunci anggaran?\n\nStatus paket akan kembali menjadi Draft agar Anda dapat mengambil screenshot & menyunting survei.')) return;
               try {
+                let unlockBody = { status: 'Draft' };
+                const currentRes = await fetch(`/api/projects/${targetId}`);
+                if (currentRes.ok) {
+                  const currentProj = await currentRes.json();
+                  let parsedDesc = {};
+                  try { parsedDesc = JSON.parse(currentProj.description || '{}'); } catch (e) {}
+                  const updatedDesc = ensureAgreedSnapshotOnUnlock(parsedDesc, currentProj.status || status);
+                  unlockBody.description = JSON.stringify(updatedDesc);
+                }
                 const res = await fetch(`/api/projects/${targetId}`, {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ status: 'Draft' })
+                  body: JSON.stringify(unlockBody)
                 });
                 if (res.ok) {
                   alert('🔓 Kunci anggaran berhasil dibuka! Paket kembali menjadi Draft.');

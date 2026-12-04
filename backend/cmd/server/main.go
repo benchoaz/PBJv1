@@ -178,6 +178,8 @@ func main() {
 	// DPA Parser endpoints - proxy to Python PyMuPDF microservice
 	mux.HandleFunc("POST /api/dpa/parse", handlers.ParseDPA)
 	mux.HandleFunc("OPTIONS /api/dpa/parse", handlers.ParseDPAOptions)
+	mux.HandleFunc("POST /api/dpa/parse-permendagri", handlers.ParseDPAPermendagri)
+	mux.HandleFunc("OPTIONS /api/dpa/parse-permendagri", handlers.ParseDPAOptions)
 	mux.HandleFunc("POST /api/dpa/align-rincian", handlers.AlignRincian)
 	mux.HandleFunc("OPTIONS /api/dpa/align-rincian", handlers.AlignRincianOptions)
 	mux.HandleFunc("GET /api/dpa/health", handlers.DpaHealthCheck)
@@ -201,7 +203,9 @@ func main() {
 	// ── Budget Integration: DPA saved to DB ──────────────────────────────────
 	mux.HandleFunc("POST /api/dpa/accounts/save", budgetHandler.SaveDpaAccounts)
 	mux.HandleFunc("GET /api/dpa/accounts", budgetHandler.GetDpaAccounts)
+	mux.HandleFunc("DELETE /api/dpa/accounts/{id}", budgetHandler.DeleteDpaAccount)
 	mux.HandleFunc("OPTIONS /api/dpa/accounts", budgetHandler.Options)
+	mux.HandleFunc("OPTIONS /api/dpa/accounts/{id}", budgetHandler.Options)
 	mux.HandleFunc("OPTIONS /api/dpa/accounts/save", budgetHandler.Options)
 
 	// ── INAPROC Tax Assistant Calculator Route ───────────────────────────────

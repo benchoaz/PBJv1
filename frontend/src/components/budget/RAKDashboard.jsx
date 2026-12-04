@@ -1,22 +1,36 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { UploadCloud, FileSpreadsheet, AlertCircle, CheckCircle2, Loader2, Info, CheckCircle } from 'lucide-react';
+import { UploadCloud, FileSpreadsheet, FileText, AlertCircle, CheckCircle2, Loader2, Info, CheckCircle, Search, Trash2 } from 'lucide-react';
 import RAKUploadModal from './RAKUploadModal';
+import DpaMasterUploadModal from './DpaMasterUploadModal';
+import PermendagriDpaTree from './PermendagriDpaTree';
 
 export default function RAKDashboard() {
   const { user } = useAuth();
   const [activeRka, setActiveRka] = useState(null);
   const [accounts, setAccounts] = useState([]);
+  const [dpaAccounts, setDpaAccounts] = useState([]);
+  const [permendagriDpa, setPermendagriDpa] = useState(null);
+  const [activeTab, setActiveTab] = useState('rak'); // 'rak' | 'dpa'
+  const [dpaSearch, setDpaSearch] = useState('');
+  const [showRakModal, setShowRakModal] = useState(false);
+  const [showDpaModal, setShowDpaModal] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1); // 1-12
+
+  const idSatker = user?.idSatker || '67081';
 
   const fetchRAK = async () => {
     setIsLoading(true);
     try {
-      const idSatker = user?.idSatker || '67081'; // Fallback
-      const res = await fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${new Date().getFullYear()}`);
-      if (res.ok) {
-        const data = await res.json();
+      const year = new Date().getFullYear();
+      const [rakRes, dpaRes, permRes] = await Promise.all([
+        fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${year}`),
+        fetch(`/api/dpa/accounts?satker_id=${idSatker}&tahun=${year}`),
+        fetch(`/api/settings/master_dpa_permendagri_${idSatker}_${year}`)
+      ]);
+      if (rakRes.ok) {
+        const data = await rakRes.json();
         if (data.has_rka) {
           setActiveRka(data.rka_doc);
           setAccounts(data.accounts || []);
@@ -25,8 +39,25 @@ export default function RAKDashboard() {
           setAccounts([]);
         }
       }
+      if (dpaRes.ok) {
+        const dpaData = await dpaRes.json();
+        setDpaAccounts(dpaData.accounts || []);
+      }
+      if (permRes.ok) {
+        const permSetting = await permRes.json();
+        if (permSetting?.value) {
+          try {
+            const parsedPerm = JSON.parse(permSetting.value);
+            setPermendagriDpa(Array.isArray(parsedPerm?.program) ? parsedPerm : null);
+          } catch {
+            setPermendagriDpa(null);
+          }
+        } else {
+          setPermendagriDpa(null);
+        }
+      }
     } catch (err) {
-      console.error('Failed to fetch RAK:', err);
+      console.error('Failed to fetch RAK/DPA:', err);
     } finally {
       setIsLoading(false);
     }
@@ -38,18 +69,154 @@ export default function RAKDashboard() {
     }
   }, [user]);
 
+  const filteredDpa = dpaAccounts.filter(acc =>
+    !dpaSearch ||
+    (acc.kode_rekening || '').toLowerCase().includes(dpaSearch.toLowerCase()) ||
+    (acc.uraian_rekening || '').toLowerCase().includes(dpaSearch.toLowerCase())
+  );
+
   return (
     <div className="p-4 sm:p-8 w-full max-w-7xl mx-auto space-y-6 animate-fade-in">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Dashboard Master RAK</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Dashboard Master Anggaran (DPA & RAK)</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Master Data Anggaran Kas (RAK) hasil distribusi dari Tahap 2 (PPK Persiapan)
+            Pusat data DPA 1 tahun anggaran dan Rencana Anggaran Kas (RAK) untuk Satker {user?.department || idSatker}
           </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowDpaModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            Upload DPA (Parsial / Induk PDF)
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowRakModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold shadow-sm transition-all cursor-pointer"
+          >
+            <UploadCloud className="w-4 h-4 text-indigo-600" />
+            Upload Master RAK (PDF/Excel)
+          </button>
         </div>
       </div>
 
-      {isLoading ? (
+      {/* Sub-navigation Tabs */}
+      <div className="flex gap-2 border-b border-slate-200 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('rak')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'rak' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          Master RAK ({accounts.length} Rekening)
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('dpa')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'dpa' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          Master DPA Induk ({dpaAccounts.length} Rekening)
+        </button>
+      </div>
+
+      {activeTab === 'dpa' ? (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50/50">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">
+                {permendagriDpa ? 'Struktur DPA-SKPD (Permendagri 77/2020)' : 'Daftar Rekening DPA Induk (1 Tahun Anggaran)'}
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Total Pagu DPA: <b className="text-indigo-700">Rp {dpaAccounts.reduce((s, a) => s + (Number(a.pagu_dpa) || 0), 0).toLocaleString('id-ID')}</b>
+                {permendagriDpa?.total_formulir_sub_kegiatan ? (
+                  <span className="ml-2 text-slate-400">• {permendagriDpa.total_formulir_sub_kegiatan} Sub Kegiatan</span>
+                ) : null}
+              </p>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={dpaSearch}
+                onChange={(e) => setDpaSearch(e.target.value)}
+                placeholder="Cari kode atau uraian..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-white"
+              />
+            </div>
+          </div>
+          {permendagriDpa ? (
+            <PermendagriDpaTree data={permendagriDpa} search={dpaSearch} />
+          ) : filteredDpa.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              Belum ada data Master DPA. Klik <b>Upload DPA Keseluruhan (PDF)</b> di atas untuk mengimpor DPA 1 tahun anggaran.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="px-4 py-3">Kode Rekening</th>
+                    <th className="px-4 py-3">Uraian Rekening</th>
+                    <th className="px-4 py-3 text-right">Pagu DPA</th>
+                    <th className="px-4 py-3 text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredDpa.map((acc, i) => (
+                    <tr key={acc.id || i} className="hover:bg-slate-50/60">
+                      <td className="px-4 py-3 font-mono font-semibold text-indigo-700 whitespace-nowrap">
+                        {acc.kode_rekening || <span className="text-rose-500 italic">(Kode Kosong)</span>}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        <div>{acc.uraian_rekening || <span className="text-rose-500 italic">(Uraian Kosong)</span>}</div>
+                        {(acc.items?.length > 0 || acc.file_name) && (
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            {acc.items?.length || 0} item rincian{acc.file_name ? ` · Info file: ${acc.file_name}` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-slate-800 whitespace-nowrap">
+                        Rp {Number(acc.pagu_dpa || 0).toLocaleString('id-ID')}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        {acc.id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!confirm(`Hapus rekening "${acc.kode_rekening || '(Kode Kosong)'}" dari Bank/Master DPA Satker?`)) return;
+                              try {
+                                const res = await fetch(`/api/dpa/accounts/${acc.id}`, { method: 'DELETE' });
+                                if (res.ok) {
+                                  setDpaAccounts(prev => prev.filter(item => item.id !== acc.id));
+                                }
+                              } catch (err) {
+                                alert('Gagal menghapus rekening: ' + err.message);
+                              }
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
+                            title="Hapus rekening ini dari Bank/Master DPA"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === 'rak' && (isLoading ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center flex flex-col items-center">
           <Loader2 className="w-8 h-8 animate-spin text-indigo-500 mb-4" />
           <p className="text-slate-500 font-medium">Memuat data anggaran...</p>
@@ -210,6 +377,31 @@ export default function RAKDashboard() {
 
           </div>
         </div>
+      ))}
+
+      {showRakModal && (
+        <RAKUploadModal
+          satkerId={idSatker}
+          onClose={() => setShowRakModal(false)}
+          onSuccess={() => {
+            setShowRakModal(false);
+            setActiveTab('rak');
+            fetchRAK();
+          }}
+        />
+      )}
+
+      {showDpaModal && (
+        <DpaMasterUploadModal
+          satkerId={idSatker}
+          onClose={() => setShowDpaModal(false)}
+          onSuccess={(count) => {
+            setShowDpaModal(false);
+            setActiveTab('dpa');
+            fetchRAK();
+            alert(`✅ Master DPA berhasil diimpor (${count} kode rekening tersimpan)!`);
+          }}
+        />
       )}
     </div>
   );

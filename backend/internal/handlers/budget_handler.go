@@ -164,6 +164,7 @@ func (h *BudgetHandler) GetDpaAccounts(w http.ResponseWriter, r *http.Request) {
 
 	var accounts []models.DpaAccountSaved
 	query := h.DB.Where("satker_id = ? AND tahun_anggaran = ?", satkerID, tahun).
+		Order("kode_rekening ASC").
 		Preload("Items")
 	if err := query.Find(&accounts).Error; err != nil {
 		http.Error(w, "Gagal mengambil data DPA: "+err.Error(), http.StatusInternalServerError)
@@ -176,6 +177,29 @@ func (h *BudgetHandler) GetDpaAccounts(w http.ResponseWriter, r *http.Request) {
 		"tahun":    tahun,
 		"accounts": accounts,
 		"total":    len(accounts),
+	})
+}
+
+// DeleteDpaAccount permanently removes a saved DPA account from Bank DPA Satker
+// DELETE /api/dpa/accounts/{id}
+func (h *BudgetHandler) DeleteDpaAccount(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseUint(idStr, 10, 64)
+	if err != nil || id == 0 {
+		http.Error(w, "ID rekening DPA tidak valid", http.StatusBadRequest)
+		return
+	}
+
+	h.DB.Where("dpa_account_id = ?", id).Delete(&models.DpaItemSaved{})
+	if err := h.DB.Delete(&models.DpaAccountSaved{}, id).Error; err != nil {
+		http.Error(w, "Gagal menghapus rekening DPA: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	corsJSON(w)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"message": "Rekening DPA berhasil dihapus dari Bank DPA Satker",
 	})
 }
 

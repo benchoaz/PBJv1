@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
+import { resolvePermendagriMeta } from '../../utils/permendagriLookup';
 
 const PPKContext = createContext();
 
@@ -116,6 +117,19 @@ export function PPKProvider({ children }) {
   const [negotiatedPrices, setNegotiatedPrices] = useState(() => { const s = localStorage.getItem('pbj_negotiated_prices'); return s ? JSON.parse(s) : {}; });
   const [negotiatedBeforeTaxPrices, setNegotiatedBeforeTaxPrices] = useState(() => { const s = localStorage.getItem('pbj_negotiated_before_tax_prices'); return s ? JSON.parse(s) : {}; });
   const [ppnExemptItems, setPpnExemptItems] = useState(() => { const s = localStorage.getItem('pbj_ppn_exempt_items'); return s ? JSON.parse(s) : {}; });
+  const [agreedSnapshot, setAgreedSnapshotState] = useState(() => {
+    const s = localStorage.getItem('pbj_agreed_snapshot');
+    if (!s) return null;
+    try { return JSON.parse(s); } catch (e) { return null; }
+  });
+  const agreedSnapshotRef = useRef(agreedSnapshot);
+  const setAgreedSnapshot = useCallback((val) => {
+    setAgreedSnapshotState(prev => {
+      const next = typeof val === 'function' ? val(prev) : val;
+      agreedSnapshotRef.current = next;
+      return next;
+    });
+  }, []);
   const [techSpecs, setTechSpecs] = useState(() => localStorage.getItem('pbj_tech_specs') || '');
   const [dppSpecs, setDppSpecs] = useState(() => {
     const s = localStorage.getItem('pbj_dpp_specs');
@@ -279,6 +293,10 @@ export function PPKProvider({ children }) {
   useEffect(() => { localStorage.setItem('pbj_negotiated_prices', JSON.stringify(negotiatedPrices)); }, [negotiatedPrices]);
   useEffect(() => { localStorage.setItem('pbj_negotiated_before_tax_prices', JSON.stringify(negotiatedBeforeTaxPrices)); }, [negotiatedBeforeTaxPrices]);
   useEffect(() => { localStorage.setItem('pbj_ppn_exempt_items', JSON.stringify(ppnExemptItems)); }, [ppnExemptItems]);
+  useEffect(() => {
+    if (agreedSnapshot) localStorage.setItem('pbj_agreed_snapshot', JSON.stringify(agreedSnapshot));
+    else localStorage.removeItem('pbj_agreed_snapshot');
+  }, [agreedSnapshot]);
   useEffect(() => { localStorage.setItem('pbj_hps_value', hpsValue); }, [hpsValue]);
   useEffect(() => { localStorage.setItem('pbj_tech_specs', techSpecs); }, [techSpecs]);
   useEffect(() => { localStorage.setItem('pbj_dpp_specs', JSON.stringify(dppSpecs)); }, [dppSpecs]);
@@ -293,6 +311,63 @@ export function PPKProvider({ children }) {
   useEffect(() => { localStorage.setItem('pbj_comparisons', JSON.stringify(comparisons)); }, [comparisons]);
   useEffect(() => { localStorage.setItem('pbj_justifications', JSON.stringify(justifications)); }, [justifications]);
   useEffect(() => { localStorage.setItem('pbj_auto_comparator', autoComparator.toString()); }, [autoComparator]);
+
+  // Auto-populate Program / Kegiatan / Sub-Kegiatan / Sumber Dana dari Master DPA Permendagri jika masih kosong
+  const permendagriCacheRef = useRef({});
+  useEffect(() => {
+    const targetSatker = satkerId || currentUser?.idSatker || '67081';
+    const year = new Date().getFullYear();
+    const cacheKey = `${targetSatker}_${year}`;
+    const needsFill =
+      !packageMetadata?.nomor_program ||
+      !packageMetadata?.program ||
+      !packageMetadata?.nomor_kegiatan ||
+      !packageMetadata?.kegiatan ||
+      !packageMetadata?.nomor_sub_kegiatan ||
+      !packageMetadata?.sub_kegiatan ||
+      !packageMetadata?.sumber_dana;
+
+    if (!needsFill || (!dpaAccounts?.length && !selectedPack)) return;
+
+    let cancelled = false;
+    const applyFromTree = (parsedPerm) => {
+      if (cancelled || !parsedPerm) return;
+      const resolved = resolvePermendagriMeta(parsedPerm, dpaAccounts, selectedPack);
+      if (!resolved) return;
+      setPackageMetadata(prev => {
+        const next = {
+          ...prev,
+          nomor_program: prev.nomor_program || resolved.nomor_program || '',
+          program: prev.program || resolved.program || '',
+          nomor_kegiatan: prev.nomor_kegiatan || resolved.nomor_kegiatan || '',
+          kegiatan: prev.kegiatan || resolved.kegiatan || '',
+          nomor_sub_kegiatan: prev.nomor_sub_kegiatan || resolved.nomor_sub_kegiatan || '',
+          sub_kegiatan: prev.sub_kegiatan || resolved.sub_kegiatan || '',
+          sumber_dana: prev.sumber_dana || resolved.sumber_dana || selectedPack?.sumberDana || '',
+          lokasi_pekerjaan: prev.lokasi_pekerjaan || (currentUser?.department ? `Kantor ${currentUser.department}` : ''),
+        };
+        const changed = Object.keys(next).some(k => next[k] !== prev[k]);
+        return changed ? next : prev;
+      });
+    };
+
+    if (permendagriCacheRef.current[cacheKey]) {
+      applyFromTree(permendagriCacheRef.current[cacheKey]);
+      return;
+    }
+
+    fetch(`/api/settings/master_dpa_permendagri_${targetSatker}_${year}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!data?.value) return;
+        const parsed = JSON.parse(data.value);
+        permendagriCacheRef.current[cacheKey] = parsed;
+        applyFromTree(parsed);
+      })
+      .catch(() => {});
+
+    return () => { cancelled = true; };
+  }, [satkerId, currentUser, dpaAccounts, selectedPack, packageMetadata, setPackageMetadata]);
 
   
   // Helper to match DPA Account
@@ -442,12 +517,14 @@ export function PPKProvider({ children }) {
     localStorage.removeItem('pbj_justifications');
     localStorage.removeItem('pbj_auto_comparator');
     localStorage.removeItem('pbj_ppn_exempt_items');
+    localStorage.removeItem('pbj_agreed_snapshot');
     
     setDpaName(null);
     setComparisons({});
     setJustifications({});
     setAutoComparator(false);
     setPpnExemptItems({});
+    setAgreedSnapshot(null);
     setScrapedData([]);
     setMatchedDpaTypes([]);
     setSelectedPack(null);
@@ -743,6 +820,7 @@ export function PPKProvider({ children }) {
       if (parsed.ppnExemptItems) {
         setPpnExemptItems(parsed.ppnExemptItems);
       }
+      setAgreedSnapshot(parsed.agreedSnapshot || null);
 
       if (parsed.tanggalSurat) setTanggalSurat(parsed.tanggalSurat);
       if (parsed.comparisons) setComparisons(parsed.comparisons);
@@ -763,6 +841,8 @@ export function PPKProvider({ children }) {
         if (parsed.negotiatedPrices) localStorage.setItem('pbj_negotiated_prices', JSON.stringify(parsed.negotiatedPrices));
         if (parsed.negotiatedBeforeTaxPrices) localStorage.setItem('pbj_negotiated_before_tax_prices', JSON.stringify(parsed.negotiatedBeforeTaxPrices));
         if (parsed.ppnExemptItems) localStorage.setItem('pbj_ppn_exempt_items', JSON.stringify(parsed.ppnExemptItems));
+        if (parsed.agreedSnapshot) localStorage.setItem('pbj_agreed_snapshot', JSON.stringify(parsed.agreedSnapshot));
+        else localStorage.removeItem('pbj_agreed_snapshot');
         if (parsed.packageMetadata) localStorage.setItem('pbj_package_metadata', JSON.stringify(parsed.packageMetadata));
         if (parsed.dppSpecs) localStorage.setItem('pbj_dpp_specs', JSON.stringify(parsed.dppSpecs));
         if (parsed.comparisons) localStorage.setItem('pbj_comparisons', JSON.stringify(parsed.comparisons));
@@ -827,6 +907,7 @@ export function PPKProvider({ children }) {
           negotiatedPrices,
           negotiatedBeforeTaxPrices,
           ppnExemptItems,
+          agreedSnapshot: agreedSnapshotRef.current,
           tanggalSurat,
           selectedTplId,
           selectedNdTplId,
@@ -917,7 +998,7 @@ export function PPKProvider({ children }) {
         setHasUnsavedChanges(true);
       }
     }
-  }, [step, surveyData, dpaRincian, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, dppSpecs, isHpsExemptSelected, comparisons, justifications, autoComparator, status, selectedTplId, packageMetadata, namaAcara, tanggalSurat, selectedNdTplId, techSpecs, ppnExemptItems]);
+  }, [step, surveyData, dpaRincian, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, dppSpecs, isHpsExemptSelected, comparisons, justifications, autoComparator, status, selectedTplId, packageMetadata, namaAcara, tanggalSurat, selectedNdTplId, techSpecs, ppnExemptItems, agreedSnapshot]);
 
   const value = {
     comparisons, setComparisons,
@@ -938,6 +1019,7 @@ export function PPKProvider({ children }) {
     negotiatedPrices, setNegotiatedPrices,
     negotiatedBeforeTaxPrices, setNegotiatedBeforeTaxPrices,
     ppnExemptItems, setPpnExemptItems,
+    agreedSnapshot, setAgreedSnapshot,
     techSpecs, setTechSpecs,
     dppSpecs, setDppSpecs,
     packageMetadata, setPackageMetadata,
@@ -958,7 +1040,7 @@ export function PPKProvider({ children }) {
     tanggalSurat, setTanggalSurat,
     currentProjectId, status, setStatus,
     hasUnsavedChanges, autoSaveStatus, lastSavedAt
-  , getPackageItems};
+  , getPackageItems, areAccountsCompatible};
 
   return <PPKContext.Provider value={value}>{children}</PPKContext.Provider>;
 }

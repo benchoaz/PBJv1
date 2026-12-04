@@ -596,7 +596,7 @@ Potongan Teks DPA:
     provider = provider.lower().strip()
     try:
         if provider == "gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
             req_body = {
                 "contents": [{
                     "parts": [{"text": prompt}]
@@ -850,12 +850,37 @@ def call_ai_api(prompt: str, provider: str, api_key: str, json_format: bool = Fa
     provider = provider.lower().strip()
     
     if provider == "gemini":
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+        gemini_models = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
         req_body = {
             "contents": [{"parts": [{"text": prompt}]}]
         }
         if json_format:
-            req_body["generationConfig"] = {"generationConfig": {"responseMimeType": "application/json"}}
+            req_body["generationConfig"] = {"responseMimeType": "application/json"}
+        data_bytes = json.dumps(req_body).encode("utf-8")
+        last_err = None
+        for model_name in gemini_models:
+            g_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            req = urllib.request.Request(g_url, data=data_bytes, headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=180) as response:
+                    res_data = json.loads(response.read().decode("utf-8"))
+                return res_data["candidates"][0]["content"]["parts"][0]["text"]
+            except urllib.error.HTTPError as e:
+                err_body = ""
+                try:
+                    err_body = e.read().decode("utf-8", errors="replace")[:500]
+                except Exception:
+                    pass
+                last_err = RuntimeError(f"AI API (gemini/{model_name}) HTTP {e.code}: {err_body or e.reason}")
+                if e.code in (404, 429, 500, 503):
+                    time.sleep(1)
+                    continue
+                raise last_err
+            except (TimeoutError, OSError) as e:
+                last_err = RuntimeError(f"AI API (gemini/{model_name}) timeout/network error: {e}")
+                time.sleep(1)
+                continue
+        raise last_err
     elif provider == "groq":
         url = "https://api.groq.com/openai/v1/chat/completions"
         headers["Authorization"] = f"Bearer {api_key}"
@@ -909,16 +934,24 @@ def call_ai_api(prompt: str, provider: str, api_key: str, json_format: bool = Fa
 
     data_bytes = json.dumps(req_body).encode("utf-8")
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=60) as response:
-        res_data = json.loads(response.read().decode("utf-8"))
-        if provider == "gemini":
-            return res_data["candidates"][0]["content"]["parts"][0]["text"]
-        elif provider in ["groq", "openai", "deepseek"]:
-            return res_data["choices"][0]["message"]["content"]
-        elif provider == "cohere":
-            return res_data["text"]
-        elif provider == "anthropic":
-            return res_data["content"][0]["text"]
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            res_data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"AI API ({provider}) HTTP {e.code}: {err_body or e.reason}")
+    if provider == "gemini":
+        return res_data["candidates"][0]["content"]["parts"][0]["text"]
+    elif provider in ["groq", "openai", "deepseek"]:
+        return res_data["choices"][0]["message"]["content"]
+    elif provider == "cohere":
+        return res_data["text"]
+    elif provider == "anthropic":
+        return res_data["content"][0]["text"]
     return ""
 
 
@@ -2208,3 +2241,34 @@ Format JSON keluaran yang diwajibkan:
         if upd[last_idx]['volume'] > 0:
             upd[last_idx]['harga_satuan'] = int(round(upd[last_idx]['harga_total'] / upd[last_idx]['volume']))
     return {"success": True, "aligned_items": upd, "ocr_mode": "local-fallback"}
+
+
+@app.post('/parse-dpa-permendagri')
+async def parse_dpa_permendagri(
+    file: UploadFile = File(...),
+    x_ai_provider: Optional[str] = Header(None),
+    x_ai_key: Optional[str] = Header(None),
+):
+    """Ekstrak DPA-SKPD lengkap sesuai Permendagri 77/2020 (per Sub Kegiatan + validasi a-e)."""
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(400, 'Endpoint ini khusus untuk file PDF DPA-SKPD.')
+    if not (x_ai_provider and x_ai_key):
+        raise HTTPException(400, 'Header X-AI-Provider dan X-AI-Key wajib diisi untuk ekstraksi Permendagri 77/2020.')
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(400, 'Berkas kosong.')
+
+    doc = None
+    try:
+        from permendagri_extractor import extract_dpa_permendagri
+        doc = fitz.open(stream=file_bytes, filetype='pdf')
+        result = extract_dpa_permendagri(doc, x_ai_provider, x_ai_key, call_ai_api)
+        result["filename"] = file.filename
+        result["total_halaman"] = len(doc)
+        return result
+    except Exception as e:
+        raise HTTPException(500, f'Gagal mengekstrak DPA Permendagri 77/2020: {str(e)}')
+    finally:
+        if doc is not None:
+            doc.close()

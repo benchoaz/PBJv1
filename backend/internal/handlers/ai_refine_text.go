@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -87,11 +88,8 @@ Template Dokumen Aktif: %s (%s) | Kategori: %s | Paket: "%s".
 
 %s
 
-Hasilkan JSON persis seperti ini:
-{
-  "refined_text": "Teks yang sudah disusun/disempurnakan"
-}
-Output HANYA JSON murni tanpa blok markdown.`, req.Context, req.TemplateName, req.TemplateID, req.TemplateCategory, req.PackageName, templateGuideline, taskSection)
+Hasilkan HANYA teks akhir yang sudah disusun/disempurnakan dalam Bahasa Indonesia baku.
+JANGAN gunakan format JSON, JANGAN gunakan blok markdown, dan JANGAN tambahkan kata pengantar atau penutup.`, req.Context, req.TemplateName, req.TemplateID, req.TemplateCategory, req.PackageName, templateGuideline, taskSection)
 
 	var aiResponse string
 	var err error
@@ -105,25 +103,39 @@ Output HANYA JSON murni tanpa blok markdown.`, req.Context, req.TemplateName, re
 		return
 	}
 
-	// Strip markdown code fences if present
-	cleaned := stripMarkdownJSON(aiResponse)
-
-	var refined struct {
-		RefinedText string `json:"refined_text"`
-	}
-	if jsonErr := json.Unmarshal([]byte(cleaned), &refined); jsonErr != nil {
-		// AI returned plain text instead of JSON — use as-is
-		writeJSON(w, http.StatusOK, AIRefineTextResponse{
-			Success:     true,
-			RefinedText: aiResponse,
-		})
-		return
-	}
+	// Clean markdown fences and unwrap JSON if model still returned {"refined_text": "..."}
+	cleaned := extractRefinedTextValue(aiResponse)
 
 	writeJSON(w, http.StatusOK, AIRefineTextResponse{
 		Success:     true,
-		RefinedText: refined.RefinedText,
+		RefinedText: cleaned,
 	})
+}
+
+func extractRefinedTextValue(raw string) string {
+	cleaned := stripMarkdownJSON(raw)
+	var refined struct {
+		RefinedText string `json:"refined_text"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &refined); err == nil && strings.TrimSpace(refined.RefinedText) != "" {
+		return strings.TrimSpace(refined.RefinedText)
+	}
+	// Fallback if JSON had unescaped newlines or was truncated mid-string
+	trimmed := strings.TrimSpace(cleaned)
+	if idx := strings.Index(trimmed, `"refined_text"`); idx != -1 {
+		rest := trimmed[idx+len(`"refined_text"`):]
+		if colonIdx := strings.Index(rest, ":"); colonIdx != -1 {
+			val := strings.TrimSpace(rest[colonIdx+1:])
+			val = strings.TrimPrefix(val, `"`)
+			val = strings.TrimSuffix(val, "}")
+			val = strings.TrimSpace(val)
+			val = strings.TrimSuffix(val, `"`)
+			val = strings.ReplaceAll(val, `\n`, "\n")
+			val = strings.ReplaceAll(val, `\"`, `"`)
+			return strings.TrimSpace(val)
+		}
+	}
+	return trimmed
 }
 
 func buildTemplateGuideline(req AIRefineTextRequest) string {

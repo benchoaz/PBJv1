@@ -24,6 +24,7 @@ import {
 import { getTimeConfigForPackage, getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
 import { loadUsers, getCachedUsers, resolveActiveOfficial } from '../../utils/userStore';
 import { calculateLineTotalInaproc } from '../../utils/ppnDetector';
+import { buildAgreedSnapshot, ensureAgreedSnapshotOnUnlock } from '../../utils/agreedSnapshot';
 
 export const injectSignatureHelper = (htmlContent, name, nip, imgHtml) => {
   if (!nip) return htmlContent;
@@ -186,6 +187,7 @@ export default function Step4TemplateSurat() {
     aiError, setAiError,
     hpsValue, isHpsExemptSelected,
     surveyData, hpsPrices, negotiatedPrices, negotiatedBeforeTaxPrices, ppnExemptItems, getPackageItems,
+    agreedSnapshot, setAgreedSnapshot, dpaRincian,
     tanggalSurat, setTanggalSurat,
     selectedTplId, setSelectedTplId, autoComparator,
     selectedNdTplId, setSelectedNdTplId,
@@ -335,8 +337,23 @@ export default function Step4TemplateSurat() {
     setIsFinalizing(true);
     try {
       // 💡 CRITICAL PERMANENCE FIX: Simpan 100% data Rincian DPA, Hasil Survei & Bukti Screenshot ke Database Server DULU sebelum mengunci!
-      if (isLock && handleSimpanPaket) {
-        await handleSimpanPaket(true);
+      if (isLock) {
+        if (!agreedSnapshot && setAgreedSnapshot) {
+          setAgreedSnapshot(buildAgreedSnapshot({
+            hpsValue,
+            hpsPrices,
+            negotiatedPrices,
+            negotiatedBeforeTaxPrices,
+            ppnExemptItems,
+            items: getPackageItems ? getPackageItems(selectedPack) : [],
+            dpaRincian,
+            surveyData,
+            selectedPack,
+          }));
+        }
+        if (handleSimpanPaket) {
+          await handleSimpanPaket(true);
+        }
       }
 
       let res;
@@ -346,10 +363,19 @@ export default function Step4TemplateSurat() {
           headers: { 'Content-Type': 'application/json' }
         });
       } else {
+        let unlockBody = { status: 'Draft' };
+        const currentRes = await fetch(`/api/projects/${targetId}`);
+        if (currentRes.ok) {
+          const currentProj = await currentRes.json();
+          let parsedDesc = {};
+          try { parsedDesc = JSON.parse(currentProj.description || '{}'); } catch (e) {}
+          const updatedDesc = ensureAgreedSnapshotOnUnlock(parsedDesc, currentProj.status || status);
+          unlockBody.description = JSON.stringify(updatedDesc);
+        }
         res = await fetch(`/api/projects/${targetId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'Draft' })
+          body: JSON.stringify(unlockBody)
         });
       }
 
@@ -381,6 +407,20 @@ export default function Step4TemplateSurat() {
 
     setIsFinalizing(true);
     try {
+      if (setAgreedSnapshot) {
+        setAgreedSnapshot(buildAgreedSnapshot({
+          hpsValue,
+          hpsPrices,
+          negotiatedPrices,
+          negotiatedBeforeTaxPrices,
+          ppnExemptItems,
+          items: getPackageItems ? getPackageItems(selectedPack) : [],
+          dpaRincian,
+          surveyData,
+          selectedPack,
+          previousStatus: 'Selesai',
+        }));
+      }
       if (handleSimpanPaket) {
         await handleSimpanPaket(true);
       }
@@ -500,7 +540,19 @@ export default function Step4TemplateSurat() {
           });
           const data = await response.json();
           if (data.success && data.refined_text) {
-            setDppSpecs(prev => ({ ...prev, [field]: data.refined_text }));
+            let cleanText = String(data.refined_text).trim();
+            if (cleanText.startsWith('{') && cleanText.includes('"refined_text"')) {
+              try {
+                const parsedJson = JSON.parse(cleanText);
+                if (parsedJson?.refined_text) cleanText = String(parsedJson.refined_text).trim();
+              } catch {
+                const match = cleanText.match(/"refined_text"\s*:\s*"([\s\S]*?)(?:"\s*}?\s*$|$)/);
+                if (match?.[1]) {
+                  cleanText = match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim();
+                }
+              }
+            }
+            setDppSpecs(prev => ({ ...prev, [field]: cleanText }));
             return; // Berhasil, hentikan loop
           }
           lastError = data.error || `Provider ${provider} gagal`;

@@ -149,7 +149,7 @@ Berikut Data Mentahnya:
     provider = provider.lower().strip()
     
     if provider == "gemini":
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
         req_body = {
             "contents": [{ "parts": [{"text": prompt}] }],
             "generationConfig": { "responseMimeType": "application/json" }

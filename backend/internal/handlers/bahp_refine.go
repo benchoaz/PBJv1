@@ -245,7 +245,7 @@ func callGeminiAPI(apiKey, prompt string) (string, error) {
 		},
 		"generationConfig": map[string]interface{}{
 			"temperature":     0.3,
-			"maxOutputTokens": 2048,
+			"maxOutputTokens": 4096,
 		},
 	}
 	bodyBytes, _ := json.Marshal(body)

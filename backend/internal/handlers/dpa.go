@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"time"
 )
 
 // DpaParserURL is the URL of the Python dpa-parser microservice
@@ -22,6 +23,16 @@ func getDpaParserURL() string {
 // ParseDPA proxies the uploaded PDF file to the Python dpa-parser microservice
 // and returns the structured DPA account data as JSON.
 func ParseDPA(w http.ResponseWriter, r *http.Request) {
+	proxyDPAParse(w, r, "/parse-dpa", 120*time.Second)
+}
+
+// ParseDPAPermendagri proxies the uploaded DPA-SKPD PDF file to the Permendagri 77/2020
+// chunked AI extractor endpoint on the Python dpa-parser microservice.
+func ParseDPAPermendagri(w http.ResponseWriter, r *http.Request) {
+	proxyDPAParse(w, r, "/parse-dpa-permendagri", 10*time.Minute)
+}
+
+func proxyDPAParse(w http.ResponseWriter, r *http.Request, endpointPath string, timeout time.Duration) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -64,14 +75,14 @@ func ParseDPA(w http.ResponseWriter, r *http.Request) {
 	writer.Close()
 
 	// Forward to Python dpa-parser
-	parserURL := fmt.Sprintf("%s/parse-dpa", getDpaParserURL())
+	parserURL := fmt.Sprintf("%s%s", getDpaParserURL(), endpointPath)
 	req, err := http.NewRequest(http.MethodPost, parserURL, &buf)
 	if err != nil {
 		http.Error(w, "Gagal membuat request ke parser", http.StatusInternalServerError)
 		return
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	
+
 	// Meneruskan konfigurasi AI Key secara dinamis jika dikirim oleh frontend
 	if provider := r.Header.Get("X-AI-Provider"); provider != "" {
 		req.Header.Set("X-AI-Provider", provider)
@@ -86,10 +97,10 @@ func ParseDPA(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("X-AI-Escalation-Key", escKey)
 	}
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Printf("DPA Parser error: %v", err)
+		log.Printf("DPA Parser error (%s): %v", endpointPath, err)
 		http.Error(w, "Layanan DPA Parser tidak tersedia: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -111,11 +122,11 @@ func ParseDPA(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ParseDPAOptions handles CORS preflight for the DPA parse endpoint
+// ParseDPAOptions handles CORS preflight for the DPA parse endpoints
 func ParseDPAOptions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-AI-Provider, X-AI-Key, X-AI-Escalation-Provider, X-AI-Escalation-Key")
 	w.WriteHeader(http.StatusNoContent)
 }
 

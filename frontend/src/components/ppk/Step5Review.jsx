@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { usePPK } from './PPKContext';
 import { Save } from 'lucide-react';
 import { dialog } from '../../utils/dialog';
+import { buildAgreedSnapshot } from '../../utils/agreedSnapshot';
 
 
 export default function Step5Review() {
@@ -33,7 +34,8 @@ export default function Step5Review() {
     aiError, setAiError,
     activeDocPreview, setActiveDocPreview,
     resetAll, handleSimpanPaket, currentUser, getPackageItems,
-    dppSpecs, setDppSpecs, currentProjectId
+    dppSpecs, setDppSpecs, currentProjectId,
+    negotiatedPrices, negotiatedBeforeTaxPrices, ppnExemptItems, agreedSnapshot
   } = usePPK();
 
   const navigate = useNavigate();
@@ -68,6 +70,19 @@ export default function Step5Review() {
         };
       });
 
+    const snapshotToSave = agreedSnapshot || buildAgreedSnapshot({
+      hpsValue: isHpsExemptSelected ? '0' : hpsValue,
+      hpsPrices,
+      negotiatedPrices,
+      negotiatedBeforeTaxPrices,
+      ppnExemptItems,
+      items: finalizedItems,
+      dpaRincian,
+      surveyData,
+      selectedPack,
+      previousStatus: 'Terkirim ke PP',
+    });
+
     const submittedData = {
       packName: selectedPack?.packName,
       pagu: selectedPack?.pagu,
@@ -78,6 +93,14 @@ export default function Step5Review() {
       techSpecs: techSpecs,
       dpaName: dpaName,
       items: finalizedItems,
+      hpsPrices,
+      negotiatedPrices,
+      negotiatedBeforeTaxPrices,
+      ppnExemptItems,
+      agreedSnapshot: snapshotToSave,
+      dpaRincian,
+      surveyData,
+      selectedPack,
       senderName: currentUser?.name || '',
       senderNip: currentUser?.nip || '',
       senderDepartment: currentUser?.department || '',

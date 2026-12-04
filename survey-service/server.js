@@ -512,7 +512,11 @@ function getSimilarityScore(target, candidate) {
     { primary: ['cairan', 'pembersih', 'karbol', 'wipol', 'deterjen'], conflicting: ['sapu', 'sikat', 'kemoceng'] },
     { primary: ['sapu'], conflicting: ['cairan', 'karbol', 'wipol', 'deterjen', 'pel'] },
     { primary: ['lap', 'serbet'], conflicting: ['sabun'] },
-    { primary: ['sampah'], conflicting: ['karpet', 'keset'] }
+    { primary: ['sampah'], conflicting: ['karpet', 'keset'] },
+    { primary: ['komputer', 'laptop', 'notebook', 'pc'], conflicting: ['printer', 'scanner', 'ac', 'pendingin', 'lampu', 'senter', 'emergency', 'proyektor', 'kendaraan', 'motor', 'mobil'] },
+    { primary: ['printer'], conflicting: ['komputer', 'laptop', 'notebook', 'ac', 'lampu', 'senter', 'emergency'] },
+    { primary: ['ac', 'pendingin'], conflicting: ['komputer', 'laptop', 'notebook', 'printer', 'lampu', 'senter'] },
+    { primary: ['servis', 'service', 'pemeliharaan', 'perbaikan', 'install', 'instalasi'], conflicting: ['lampu', 'senter', 'emergency', 'kursi', 'meja', 'lemari', 'kertas', 'tinta'] }
   ];
 
   for (const rule of CONFLICT_MAP) {
@@ -538,7 +542,9 @@ function getSimilarityScore(target, candidate) {
   // Misalnya hanya kata "lantai", "kaca", "ruangan", "piring", "kantor", "dinas", "karet", "plastik"
   const MODIFIERS = new Set([
     'lantai', 'kaca', 'kantor', 'dinas', 'ruang', 'ruangan', 'rumah', 'tangga',
-    'gedung', 'meja', 'kamar', 'mandi', 'piring', 'baju', 'dinding'
+    'gedung', 'meja', 'kamar', 'mandi', 'piring', 'baju', 'dinding',
+    'servis', 'service', 'jasa', 'pemeliharaan', 'perbaikan', 'ringan',
+    'unit', 'paket', 'alat', 'bahan', 'barang', 'pengadaan', 'tahun'
   ]);
   const hasSubstantiveWord = matchedWords.some(w => !MODIFIERS.has(w));
   if (matchedWords.length > 0 && !hasSubstantiveWord) {
@@ -1122,7 +1128,7 @@ async function searchItem(page, item, index) {
     }
 
     let comparators = [];
-    const isValidMatch = bestCandidate && highestScore >= 0.01;
+    const isValidMatch = bestCandidate && highestScore >= 0.15;
     if (isValidMatch) {
       console.log(`  🌟 Produk Terpilih: "${bestCandidate.title}" dengan skor ${highestScore.toFixed(3)}`);
       
@@ -1131,26 +1137,35 @@ async function searchItem(page, item, index) {
       const limitComparators = item.maxProviders === undefined ? 2 : (item.maxProviders === 0 ? Infinity : Math.max(0, item.maxProviders - 1));
 
       if (item.autoComparator && limitComparators > 0) {
+        const minCompScore = Math.max(0.20, highestScore * 0.45);
+        const mainVendorKey = (bestCandidate.vendor || '').trim().toUpperCase();
         const otherCandidates = searchData.filter(c => 
           c !== bestCandidate && 
           c.price && 
           c.price >= bestCandidate.price &&
-          c.vendor !== bestCandidate.vendor
+          c.score !== undefined &&
+          c.score >= minCompScore &&
+          (c.vendor || '').trim().toUpperCase() !== mainVendorKey
         );
         
         if (otherCandidates.length > 0) {
-          otherCandidates.sort((a, b) => a.price - b.price);
+          otherCandidates.sort((a, b) => (b.score - a.score) || (a.price - b.price));
+          const seenVendors = new Set([mainVendorKey]);
           
-          for (let i = 0; i < Math.min(otherCandidates.length, limitComparators); i++) {
+          for (let i = 0; i < otherCandidates.length; i++) {
+            const vKey = (otherCandidates[i].vendor || '').trim().toUpperCase();
+            if (!vKey || seenVendors.has(vKey)) continue;
+            seenVendors.add(vKey);
             comparators.push({
               name: otherCandidates[i].title,
               vendor: otherCandidates[i].vendor,
               price: otherCandidates[i].price,
               link: 'https://katalog.inaproc.id' + otherCandidates[i].productHref,
-              alasan: i === 0 ? 'Harga e-Katalog lebih efisien dari penyedia potensial lainnya' : 'Alternatif penyedia potensial e-Katalog dengan harga lebih tinggi',
-              status: 'Dalam Katalog'
+              alasan: comparators.length === 0 ? 'Harga e-Katalog lebih efisien dari penyedia potensial lainnya' : 'Alternatif penyedia potensial e-Katalog dengan harga lebih tinggi',
+              status: 'E-Katalog'
             });
-            console.log(`  ⚖️ Auto-Comparator ${i+1} Ditemukan: ${comparators[i].vendor} - Rp ${comparators[i].price}`);
+            console.log(`  ⚖️ Auto-Comparator ${comparators.length} Ditemukan: ${otherCandidates[i].vendor} (skor ${otherCandidates[i].score.toFixed(3)}) - Rp ${otherCandidates[i].price}`);
+            if (comparators.length >= limitComparators) break;
           }
         }
 
@@ -1214,17 +1229,24 @@ async function searchItem(page, item, index) {
             });
             
             for (let c of extraCandidates) {
-              if (c.title && c.vendor && c.vendor !== bestCandidate.vendor && c.price >= bestCandidate.price) {
-                if (!comparators.find(comp => comp.vendor === c.vendor)) {
+              const vKey = (c.vendor || '').trim().toUpperCase();
+              const mainVKey = (bestCandidate.vendor || '').trim().toUpperCase();
+              if (c.title && vKey && vKey !== mainVKey && c.price >= bestCandidate.price) {
+                const extraScore = getSimilarityScore(searchTarget, c.title);
+                if (extraScore < Math.max(0.20, highestScore * 0.45)) {
+                  console.log(`    🚫 [COMPARATOR DITOLAK] Produk tidak relevan ("${c.title}", skor ${extraScore.toFixed(3)})`);
+                  continue;
+                }
+                if (!comparators.find(comp => (comp.vendor || '').trim().toUpperCase() === vKey)) {
                   comparators.push({
                     name: c.title,
                     vendor: c.vendor,
                     price: c.price,
                     link: 'https://katalog.inaproc.id' + c.productHref,
                     alasan: 'Alternatif penyedia potensial e-Katalog',
-                    status: 'Dalam Katalog'
+                    status: 'E-Katalog'
                   });
-                  console.log(`  ⚖️ Extra Auto-Comparator Ditemukan: ${c.vendor} - Rp ${c.price}`);
+                  console.log(`  ⚖️ Extra Auto-Comparator Ditemukan: ${c.vendor} (skor ${extraScore.toFixed(3)}) - Rp ${c.price}`);
                   if (comparators.length >= limitComparators) break;
                 }
               }

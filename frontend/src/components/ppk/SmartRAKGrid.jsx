@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { Save, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { buildPermendagriLookup } from '../../utils/permendagriLookup';
 
-export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetadata, dpaRincian }) {
+export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetadata, dpaRincian, onValidationChange }) {
   const { user } = useAuth();
   const [rakAccounts, setRakAccounts] = useState({});
+  const [permendagriMeta, setPermendagriMeta] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -14,7 +16,29 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
       setIsLoading(true);
       try {
         const idSatker = satkerId || user?.idSatker || '67081';
-        const res = await fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${new Date().getFullYear()}`);
+        const year = new Date().getFullYear();
+        const [res, permRes] = await Promise.all([
+          fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${year}`),
+          fetch(`/api/settings/master_dpa_permendagri_${idSatker}_${year}`)
+        ]);
+
+        // Build lookup map from Permendagri 77/2020 hierarchy (kode_rekening -> Program/Kegiatan/Sub-Kegiatan/Sumber Dana)
+        let permByCode = {};
+        if (permRes.ok) {
+          try {
+            const permSetting = await permRes.json();
+            if (permSetting?.value) {
+              const parsedPerm = JSON.parse(permSetting.value);
+              permByCode = buildPermendagriLookup(parsedPerm).byCode;
+            }
+          } catch {
+            // Ignore malformed permendagri setting
+          }
+        }
+
+        const matchedPerm = dpaAccounts.map(a => permByCode[a.account]).find(Boolean) || null;
+        setPermendagriMeta(matchedPerm);
+
         if (res.ok) {
           const data = await res.json();
           if (data.accounts) {
@@ -29,26 +53,28 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
             // Merge with current DPA accounts
             const initialRak = {};
             dpaAccounts.forEach(acc => {
-              const targetSubKegiatan = packageMetadata?.sub_kegiatan || acc.sub_kegiatan || '';
+              const pMeta = permByCode[acc.account];
+              const targetSubKegiatan = packageMetadata?.sub_kegiatan || acc.sub_kegiatan || pMeta?.sub_kegiatan || '';
               const key = `${acc.account}-${targetSubKegiatan}`.trim();
               const existing = rakMap[key] || fallbackMap[acc.account];
+              const resolvedSub = targetSubKegiatan || existing?.sub_kegiatan || '';
               
               if (existing) {
                 initialRak[acc.account] = { 
                   ...existing,
                   anggaran_tahun: acc.pagu, // ensure pagu matches current DPA
-                  program: packageMetadata?.program || existing.program || '',
-                  kegiatan: packageMetadata?.kegiatan || existing.kegiatan || '',
-                  sub_kegiatan: targetSubKegiatan
+                  program: packageMetadata?.program || pMeta?.program || existing.program || '',
+                  kegiatan: packageMetadata?.kegiatan || pMeta?.kegiatan || existing.kegiatan || '',
+                  sub_kegiatan: resolvedSub
                 };
               } else {
                 initialRak[acc.account] = {
                   kode_rekening: acc.account,
                   uraian: acc.name,
                   anggaran_tahun: acc.pagu,
-                  program: packageMetadata?.program || acc.program || '',
-                  kegiatan: packageMetadata?.kegiatan || acc.kegiatan || '',
-                  sub_kegiatan: packageMetadata?.sub_kegiatan || acc.sub_kegiatan || '', // Will be grouped by this
+                  program: packageMetadata?.program || acc.program || pMeta?.program || '',
+                  kegiatan: packageMetadata?.kegiatan || acc.kegiatan || pMeta?.kegiatan || '',
+                  sub_kegiatan: resolvedSub,
                   bulan_jan: 0, bulan_feb: 0, bulan_mar: 0,
                   bulan_apr: 0, bulan_mei: 0, bulan_jun: 0,
                   bulan_jul: 0, bulan_ags: 0, bulan_sep: 0,
@@ -80,6 +106,36 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
       }
     }));
   };
+
+  const rakValidation = useMemo(() => {
+    const list = Object.values(rakAccounts || {});
+    if (isLoading || list.length === 0) {
+      return { isValid: true, isLoading, issues: [] };
+    }
+    const issues = [];
+    list.forEach(acc => {
+      const target = Number(acc.anggaran_tahun) || 0;
+      const total12 =
+        (parseFloat(acc.bulan_jan) || 0) + (parseFloat(acc.bulan_feb) || 0) + (parseFloat(acc.bulan_mar) || 0) +
+        (parseFloat(acc.bulan_apr) || 0) + (parseFloat(acc.bulan_mei) || 0) + (parseFloat(acc.bulan_jun) || 0) +
+        (parseFloat(acc.bulan_jul) || 0) + (parseFloat(acc.bulan_ags) || 0) + (parseFloat(acc.bulan_sep) || 0) +
+        (parseFloat(acc.bulan_okt) || 0) + (parseFloat(acc.bulan_nov) || 0) + (parseFloat(acc.bulan_des) || 0);
+      if (target > 0 && Math.abs(total12 - target) > 1) {
+        issues.push({
+          kode: acc.kode_rekening,
+          uraian: acc.uraian,
+          target,
+          total: total12,
+          diff: target - total12,
+        });
+      }
+    });
+    return { isValid: issues.length === 0, isLoading: false, issues };
+  }, [rakAccounts, isLoading]);
+
+  useEffect(() => {
+    onValidationChange?.(rakValidation);
+  }, [rakValidation, onValidationChange]);
 
   // Auto-save mechanism (Debounced)
   useEffect(() => {
@@ -227,42 +283,73 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
       </div>
 
       {/* Informasi Metadata */}
-      <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 mb-6 shadow-sm">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          <div className="md:col-span-3">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Kode Program</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.nomor_program || '-'}</div>
+      {(() => {
+        const firstRak = Object.values(rakAccounts)[0] || {};
+        const nomorProgram = packageMetadata?.nomor_program || permendagriMeta?.nomor_program || '-';
+        const namaProgram = packageMetadata?.program || permendagriMeta?.program || firstRak.program || '-';
+        const nomorKegiatan = packageMetadata?.nomor_kegiatan || permendagriMeta?.nomor_kegiatan || '-';
+        const namaKegiatan = packageMetadata?.kegiatan || permendagriMeta?.kegiatan || firstRak.kegiatan || '-';
+        const nomorSub = packageMetadata?.nomor_sub_kegiatan || permendagriMeta?.nomor_sub_kegiatan || '-';
+        const namaSub = packageMetadata?.sub_kegiatan || permendagriMeta?.sub_kegiatan || firstRak.sub_kegiatan || '-';
+        const sumberDana = packageMetadata?.sumber_dana || permendagriMeta?.sumber_dana || '-';
+        return (
+          <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 mb-6 shadow-sm">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-3">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Kode Program</div>
+                <div className="text-[11px] font-semibold text-slate-800">{nomorProgram}</div>
+              </div>
+              <div className="md:col-span-9">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nama Program</div>
+                <div className="text-[11px] font-semibold text-slate-800">{namaProgram}</div>
+              </div>
+              <div className="md:col-span-3">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Kode Kegiatan</div>
+                <div className="text-[11px] font-semibold text-slate-800">{nomorKegiatan}</div>
+              </div>
+              <div className="md:col-span-9">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nama Kegiatan</div>
+                <div className="text-[11px] font-semibold text-slate-800">{namaKegiatan}</div>
+              </div>
+              <div className="md:col-span-3">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Kode Sub Kegiatan</div>
+                <div className="text-[11px] font-semibold text-slate-800">{nomorSub}</div>
+              </div>
+              <div className="md:col-span-4">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nama Sub Kegiatan</div>
+                <div className="text-[11px] font-semibold text-slate-800">{namaSub}</div>
+              </div>
+              <div className="md:col-span-3">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Sumber Dana</div>
+                <div className="text-[11px] font-semibold text-slate-800">{sumberDana}</div>
+              </div>
+              <div className="md:col-span-2 border-l border-slate-200 pl-4">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nilai Anggaran</div>
+                <div className="text-sm font-bold text-indigo-700">Rp {dpaAccounts.reduce((sum, acc) => sum + (acc.pagu || 0), 0).toLocaleString()}</div>
+              </div>
+            </div>
           </div>
-          <div className="md:col-span-9">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nama Program</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.program || '-'}</div>
-          </div>
-          <div className="md:col-span-3">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Kode Kegiatan</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.nomor_kegiatan || '-'}</div>
-          </div>
-          <div className="md:col-span-9">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nama Kegiatan</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.kegiatan || '-'}</div>
-          </div>
-          <div className="md:col-span-3">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Kode Sub Kegiatan</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.nomor_sub_kegiatan || '-'}</div>
-          </div>
-          <div className="md:col-span-4">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nama Sub Kegiatan</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.sub_kegiatan || '-'}</div>
-          </div>
-          <div className="md:col-span-3">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Sumber Dana</div>
-            <div className="text-[11px] font-semibold text-slate-800">{packageMetadata?.sumber_dana || '-'}</div>
-          </div>
-          <div className="md:col-span-2 border-l border-slate-200 pl-4">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Nilai Anggaran</div>
-            <div className="text-sm font-bold text-indigo-700">Rp {dpaAccounts.reduce((sum, acc) => sum + (acc.pagu || 0), 0).toLocaleString()}</div>
+        );
+      })()}
+
+      {!isLoading && !rakValidation.isValid && (
+        <div className="mb-4 bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-rose-800">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-bold">Distribusi Anggaran Kas (RAK) belum sesuai — tidak dapat lanjut ke langkah berikutnya:</div>
+            <ul className="mt-1 space-y-0.5 list-disc list-inside text-[11px]">
+              {rakValidation.issues.map(iss => (
+                <li key={iss.kode}>
+                  <span className="font-mono font-semibold">{iss.kode}</span>: Total 12 bulan{' '}
+                  <span className="font-mono font-bold">Rp {iss.total.toLocaleString('id-ID')}</span> ≠ Anggaran{' '}
+                  <span className="font-mono font-bold">Rp {iss.target.toLocaleString('id-ID')}</span>{' '}
+                  ({iss.diff > 0 ? `kurang Rp ${iss.diff.toLocaleString('id-ID')}` : `lebih Rp ${Math.abs(iss.diff).toLocaleString('id-ID')}`})
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
-      </div>
+      )}
 
       {isLoading ? (
         <div className="text-center py-8"><Loader2 className="w-6 h-6 animate-spin text-indigo-500 mx-auto" /></div>

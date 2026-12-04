@@ -20,6 +20,7 @@ services:
       - paddlex-cache:/root/.paddlex
       - ./dpa-parser/main.py:/app/main.py
       - ./dpa-parser/rak_parser.py:/app/rak_parser.py
+      - ./dpa-parser/permendagri_extractor.py:/app/permendagri_extractor.py
 
   api:
     build:

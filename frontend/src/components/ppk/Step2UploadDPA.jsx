@@ -1,9 +1,83 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { usePPK } from './PPKContext';
-import { FileText, CheckCircle2, Edit3, Trash2, PlusCircle, AlertTriangle, XCircle, Loader2, RefreshCw, Zap, Sparkles, FolderOpen, Save, Check, Link } from 'lucide-react';
+import { FileText, CheckCircle2, Edit3, Trash2, PlusCircle, AlertTriangle, XCircle, Loader2, RefreshCw, Zap, Sparkles, FolderOpen, Save, Check, Link, Database, Search, RotateCcw } from 'lucide-react';
 import SmartRAKGrid from './SmartRAKGrid';
+import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '../../utils/dpaFileHash';
 
+
+// ─── Utility: skor kecocokan rekening Bank DPA terhadap paket SIRUP & acara ───
+function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible) {
+  let score = 0;
+  const reasons = [];
+  if (!acc || !acc.account) return { score: 0, reasons: [], isRecommended: false };
+
+  const packMak = String(selectedPack?.mak || '').trim();
+  if (packMak && packMak.includes('5.') && areAccountsCompatible(acc.account, packMak)) {
+    score += 100;
+    reasons.push('Cocok MAK');
+  }
+
+  const packPagu = Number(selectedPack?.pagu || 0);
+  const accPagu = Number(acc.pagu || 0);
+  if (packPagu > 0 && accPagu > 0) {
+    if (Math.abs(accPagu - packPagu) < 1000) {
+      score += 120;
+      reasons.push('Pagu Sama');
+    } else if (accPagu >= packPagu) {
+      score += 35;
+      reasons.push('Pagu Mencukupi');
+    }
+  }
+
+  const stopWords = new Set([
+    'belanja', 'dan', 'untuk', 'kegiatan', 'bahan', 'alat', 'kantor', 'sub',
+    'penyediaan', 'jasa', 'modal', 'giat', 'pada', 'atas', 'atau', 'serta',
+    'dalam', 'dengan', 'yang', 'pengadaan', 'paket', 'tahun', 'anggaran', 'pelaksanaan'
+  ]);
+  const sourceText = `${selectedPack?.packName || ''} ${namaAcara || ''} ${selectedPack?.spesifikasi || ''}`.toLowerCase();
+  const keywords = Array.from(new Set(
+    sourceText.split(/[\s/.,()_-]+/).filter(w => w.length > 2 && !stopWords.has(w))
+  ));
+
+  if (keywords.length > 0) {
+    const accNameLower = (acc.name || '').toLowerCase();
+    const itemNamesLower = (acc.items || []).map(it => (it.nama || it.name || '').toLowerCase()).join(' ');
+    let uraianHits = 0;
+    let itemHits = 0;
+    keywords.forEach(kw => {
+      if (accNameLower.includes(kw)) uraianHits++;
+      else if (itemNamesLower.includes(kw)) itemHits++;
+    });
+    if (uraianHits > 0 || itemHits > 0) {
+      score += Math.min(75, uraianHits * 25) + Math.min(45, itemHits * 15);
+      reasons.push('Cocok Uraian');
+    }
+  }
+
+  if ((acc.rincianCount || acc.items?.length || 0) > 0) {
+    score += 10;
+  }
+
+  return {
+    score,
+    reasons,
+    isRecommended: score >= 70,
+  };
+}
+
+function getAutoSelectedBankCodes(accounts, selectedPack, namaAcara, areAccountsCompatible) {
+  if (!Array.isArray(accounts) || accounts.length === 0) return new Set();
+  const scored = accounts.map(acc => ({
+    account: acc.account,
+    ...scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible),
+  })).sort((a, b) => b.score - a.score);
+
+  const strong = scored.filter(s => s.isRecommended).map(s => s.account);
+  if (strong.length > 0) return new Set(strong);
+  if (scored[0] && scored[0].score >= 45) return new Set([scored[0].account]);
+  return new Set();
+}
 
 // ─── Utility: fuzzy match rekening DPA ke paket SIRUP ────────────────────────
 function findBestSirupMatch(acc, packages, selectedPack = null) {
@@ -78,7 +152,7 @@ export default function Step2UploadDPA() {
     surveyLogs, setSurveyLogs,
     aiError, setAiError,
     activeDocPreview, setActiveDocPreview,
-    resetAll, handleSimpanPaket, currentUser
+    resetAll, handleSimpanPaket, currentUser, areAccountsCompatible, namaAcara, status
   } = usePPK();
 
   // Local state not in context
@@ -95,7 +169,32 @@ export default function Step2UploadDPA() {
   const [isAnalyzingDpa, setIsAnalyzingDpa] = useState(false);
   const [isSavingDpa, setIsSavingDpa] = useState(false);
   const [dpaSavedOk, setDpaSavedOk] = useState(false);
+  const [bankDpaAccounts, setBankDpaAccounts] = useState([]);
+  const [showBankDpaModal, setShowBankDpaModal] = useState(false);
+  const [bankDpaSearch, setBankDpaSearch] = useState('');
+  const [bankDpaSelectedCodes, setBankDpaSelectedCodes] = useState(new Set());
+  const [isLoadingBankDpa, setIsLoadingBankDpa] = useState(false);
+  const [rakValidation, setRakValidation] = useState({ isValid: true, isLoading: false, issues: [] });
   const fileInputRef = useRef(null);
+
+  const canProceedToStep3 = (silent = false) => {
+    if (dpaAccounts?.length > 0 && !rakValidation.isLoading && !rakValidation.isValid) {
+      if (!silent) {
+        const detail = rakValidation.issues
+          .map(i => `• ${i.kode}: Total RAK Rp ${i.total.toLocaleString('id-ID')} ≠ Anggaran Rp ${i.target.toLocaleString('id-ID')}`)
+          .join('\n');
+        alert(`Distribusi Anggaran Kas (RAK) belum sesuai dengan Anggaran Tahun Ini!\n\n${detail}\n\nSilakan perbaiki pembagian RAK pada tabel di bawah sebelum melanjutkan ke langkah berikutnya.`);
+      }
+      return false;
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    if (status === 'Draft' && step >= 3 && dpaAccounts?.length > 0 && !rakValidation.isLoading && !rakValidation.isValid) {
+      setStep(2);
+    }
+  }, [status, step, dpaAccounts, rakValidation, setStep]);
 
   // ── FUNGSI SIMPAN DPA KE DB ──────────────────────────────────────────────
   const saveDpaAccountsToDB = async (accounts, fileName, currentRincian = null) => {
@@ -134,7 +233,10 @@ export default function Step2UploadDPA() {
           }))
         })
       });
-      if (res.ok) setDpaSavedOk(true);
+      if (res.ok) {
+        setDpaSavedOk(true);
+        fetchBankDpaAccounts(false);
+      }
     } catch (err) {
       console.error('Error saving DPA to DB:', err);
     } finally {
@@ -142,8 +244,60 @@ export default function Step2UploadDPA() {
     }
   };
 
+  // ── FUNGSI FETCH BANK DPA SATKER ─────────────────────────────────────────
+  const fetchBankDpaAccounts = async (openModal = false) => {
+    const satker = currentUser?.idSatker || satkerId;
+    if (!satker) return;
+    if (openModal) setIsLoadingBankDpa(true);
+    try {
+      const res = await fetch(`/api/dpa/accounts?satker_id=${satker}&tahun=${new Date().getFullYear()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success && Array.isArray(data.accounts)) {
+        const mapped = data.accounts.map(acc => ({
+          id: acc.id,
+          account: acc.kode_rekening,
+          name: cleanUraian(acc.uraian_rekening),
+          pagu: acc.pagu_dpa,
+          confidence: acc.confidence,
+          ocr_engine: acc.ocr_engine,
+          pagu_method: acc.pagu_method,
+          verified: acc.is_verified,
+          is_valid: acc.is_valid,
+          validation_reason: acc.validation_reason,
+          fileName: acc.file_name || '',
+          rincianCount: (acc.items || []).length,
+          items: (acc.items || []).map(it => ({
+            no: it.no_urut,
+            nama: it.nama_barang,
+            volume: it.volume,
+            satuan: it.satuan,
+            harga_satuan: it.harga_satuan,
+            harga_total: it.harga_total,
+          })),
+          _from_db: true,
+        }));
+        setBankDpaAccounts(mapped);
+        if (openModal) {
+          const currentCodes = new Set((dpaAccounts || []).map(a => a.account));
+          const shouldAutoPick = currentCodes.size === 0 || (mapped.length > 3 && currentCodes.size >= mapped.length);
+          const initialCodes = shouldAutoPick
+            ? getAutoSelectedBankCodes(mapped, selectedPack, namaAcara, areAccountsCompatible)
+            : currentCodes;
+          setBankDpaSelectedCodes(initialCodes);
+          setShowBankDpaModal(true);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching Bank DPA Satker:', err);
+    } finally {
+      if (openModal) setIsLoadingBankDpa(false);
+    }
+  };
+
   // ── FUNGSI LOAD DPA DARI DB ──────────────────────────────────────────────
   const loadDpaFromDB = async () => {
+    await fetchBankDpaAccounts(false);
     const satker = currentUser?.idSatker || satkerId;
     if (!satker || dpaAccounts.length > 0) return; // Jangan load ulang kalau sudah ada
     try {
@@ -161,14 +315,29 @@ export default function Step2UploadDPA() {
           verified: acc.is_verified,
           is_valid: acc.is_valid,
           validation_reason: acc.validation_reason,
+          rincianCount: (acc.items || []).length,
+          items: (acc.items || []).map(it => ({
+            no: it.no_urut,
+            nama: it.nama_barang,
+            volume: it.volume,
+            satuan: it.satuan,
+            harga_satuan: it.harga_satuan,
+            harga_total: it.harga_total,
+          })),
           _from_db: true,
         }));
-        setDpaAccounts(mapped);
+        const autoCodes = getAutoSelectedBankCodes(mapped, selectedPack, namaAcara, areAccountsCompatible);
+        const targetAccounts = autoCodes.size > 0
+          ? mapped.filter(acc => autoCodes.has(acc.account))
+          : (mapped.length <= 3 ? mapped : []);
+        if (targetAccounts.length === 0) return;
+        setDpaAccounts(targetAccounts);
         setDpaSavedOk(true);
-        // Load rincian items
+        // Load rincian items hanya untuk rekening yang terpilih
+        const targetCodeSet = new Set(targetAccounts.map(a => a.account));
         const newRincian = {};
         data.accounts.forEach(acc => {
-          if (acc.items?.length > 0) {
+          if (targetCodeSet.has(acc.kode_rekening) && acc.items?.length > 0) {
             newRincian[acc.kode_rekening] = acc.items.map(it => ({
               no: it.no_urut,
               nama: it.nama_barang,
@@ -328,6 +497,7 @@ export default function Step2UploadDPA() {
   };
 
   const confirmExtractedData = () => {
+    if (!canProceedToStep3(false)) return;
     setStep(3);
   };
 
@@ -382,12 +552,23 @@ export default function Step2UploadDPA() {
                   <span>Rincian Item ({dpaAccounts[0]?.rincianCount || 0} barang terdaftar)</span>
                 </button>
               )}
-              <button
-                onClick={() => { setDpaName(null); setDpaAccounts([]); setDpaRincian({}); }}
-                className="mt-3 text-xs text-rose-600 hover:text-rose-700 font-bold underline transition-colors block mx-auto"
-              >
-                Hapus &amp; Upload Ulang DPA
-              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => fetchBankDpaAccounts(true)}
+                  className="text-xs text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-xl font-semibold transition-all inline-flex items-center gap-1.5"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Ambil / Tambah dari Bank DPA Satker {bankDpaAccounts.length > 0 ? `(${bankDpaAccounts.length})` : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setDpaName(null); setDpaAccounts([]); setDpaRincian({}); }}
+                  className="text-xs text-rose-600 hover:text-rose-700 font-bold underline transition-colors"
+                >
+                  Hapus dari Paket &amp; Upload Ulang DPA
+                </button>
+              </div>
             </div>
           ) : (
             <>
@@ -402,6 +583,25 @@ export default function Step2UploadDPA() {
                 <input type="file" className="hidden" accept=".pdf, .xlsx, .xls, .png, .jpg, .jpeg" onChange={async (e) => {
                   const file = e.target.files[0]
                   if (!file) return
+                  const satkerForHash = currentUser?.idSatker || satkerId;
+                  const currentYear = new Date().getFullYear();
+                  const fileHash = await computeFileSha256(file);
+                  if (satkerForHash && fileHash && bankDpaAccounts.length > 0) {
+                    const hashes = await getUploadedDpaHashes(satkerForHash, currentYear);
+                    const prevUpload = hashes[fileHash];
+                    if (prevUpload) {
+                      const useBank = confirm(
+                        `File DPA ini identik dengan yang sudah pernah diunggah (${prevUpload.fileName || file.name}).\n\n` +
+                        `Klik OK untuk langsung mengambil dari Bank DPA Satker tanpa upload/AI ulang.\n` +
+                        `Klik Cancel jika tetap ingin memproses ulang PDF ini.`
+                      );
+                      if (useBank) {
+                        e.target.value = '';
+                        await fetchBankDpaAccounts(true);
+                        return;
+                      }
+                    }
+                  }
                   setDpaName(file.name)
                   setIsAnalyzingDpa(true)
                   try {
@@ -605,8 +805,14 @@ export default function Step2UploadDPA() {
                       ? `menggunakan AI Refinement (${activeProvider.toUpperCase()})`
                       : 'menggunakan Parser Lokal (Tanpa AI karena API key admin kosong)';
                     alert(`✅ DPA Berhasil Dibaca!\nEkstraksi otomatis berhasil diselaraskan ${ocrModeText} dengan RUP #${selectedPack.noSirup}.`);
-                    // ── Auto-save hasil parsing DPA ke DB server ──
-                    saveDpaAccountsToDB(mappedAccounts, dpaName);
+                    // ── Auto-save hasil parsing DPA ke Bank DPA Satker (merge per kode rekening) ──
+                    saveDpaAccountsToDB(mappedAccounts, file.name, newRincian);
+                    if (satkerForHash && fileHash) {
+                      recordUploadedDpaHash(satkerForHash, currentYear, fileHash, {
+                        fileName: file.name,
+                        accountsCount: mappedAccounts.length,
+                      });
+                    }
                     setStep(3)
                   } catch (err) {
                     console.error('DPA Parse error:', err)
@@ -667,6 +873,21 @@ export default function Step2UploadDPA() {
                 >
                   Or, skip upload and fill item details manually ✍️
                 </button>
+                <div className="mt-4 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => fetchBankDpaAccounts(true)}
+                    disabled={isLoadingBankDpa}
+                    className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-4 py-2.5 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    {isLoadingBankDpa ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4 text-indigo-600" />}
+                    <span>
+                      {bankDpaAccounts.length > 0
+                        ? `Ambil dari Bank DPA Satker (${bankDpaAccounts.length} rekening tersimpan — Tanpa Upload Ulang)`
+                        : 'Cek Bank DPA Satker (Tanpa Upload Ulang)'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -708,17 +929,27 @@ export default function Step2UploadDPA() {
                 {selectedIndices.size > 0 && (
                   <button
                     onClick={() => {
-                      if (confirm(`Hapus ${selectedIndices.size} rekening yang dipilih?`)) {
+                      if (confirm(`Keluarkan ${selectedIndices.size} rekening terpilih dari paket ini?\n\n(Data rekening tetap tersimpan aman di Bank DPA Satker untuk dipakai di acara/No. SIRUP lain.)`)) {
                         setDpaAccounts(prev => prev.filter((_, i) => !selectedIndices.has(i)));
                         setSelectedIndices(new Set());
                       }
                     }}
                     className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+                    title="Keluarkan dari paket ini (tetap tersimpan di Bank DPA Satker)"
                   >
                     <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                    <span>Hapus Terpilih ({selectedIndices.size})</span>
+                    <span>Keluarkan dari Paket ({selectedIndices.size})</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => fetchBankDpaAccounts(true)}
+                  className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+                  title="Pilih/ambil kode rekening dari Bank DPA Satker tanpa upload ulang"
+                >
+                  <Database className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Bank DPA Satker {bankDpaAccounts.length > 0 ? `(${bankDpaAccounts.length})` : ''}</span>
+                </button>
                 <button
                   onClick={() => {
                     setDpaAccounts(prev => prev.map(acc => ({ ...acc, verified: true })));
@@ -896,12 +1127,12 @@ export default function Step2UploadDPA() {
                             </button>
                             <button
                               onClick={() => {
-                                if (confirm('Hapus rekening belanja ini?')) {
+                                if (confirm(`Keluarkan rekening ${acc.account} dari paket ini?\n\n(Rekening tetap tersimpan aman di Bank DPA Satker untuk acara/No. SIRUP lain.)`)) {
                                   setDpaAccounts(prev => prev.filter((_, i) => i !== index))
                                 }
                               }}
                               className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 rounded-lg border border-slate-200 hover:border-rose-200 hover:bg-rose-50 transition-colors shrink-0"
-                              title="Hapus Rekening"
+                              title="Keluarkan dari paket ini (tetap tersimpan di Bank DPA)"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1259,6 +1490,12 @@ export default function Step2UploadDPA() {
                     setDpaRincian(newDpaRincian);
                     setDpaAccounts(newDpaAccounts);
 
+                    setBankDpaAccounts(prev => prev.map(acc =>
+                      acc.account === rincianModal.kodeRekening
+                        ? { ...acc, pagu: totalItemsPagu > 0 ? totalItemsPagu : acc.pagu, rincianCount: validItems.length, items: validItems }
+                        : acc
+                    ));
+
                     setSelectedPack(prev => {
                       if (!prev) return prev;
                       return {
@@ -1269,8 +1506,22 @@ export default function Step2UploadDPA() {
                       };
                     });
                     
-                    // Simpan permanen ke Database sebagai Ground Truth
-                    await saveDpaAccountsToDB(newDpaAccounts, dpaName, newDpaRincian);
+                    // Simpan permanen ke Database sebagai Ground Truth (baik dari paket aktif maupun langsung dari Bank DPA)
+                    const inPacket = newDpaAccounts.some(a => a.account === rincianModal.kodeRekening);
+                    if (inPacket) {
+                      await saveDpaAccountsToDB(newDpaAccounts, dpaName, newDpaRincian);
+                    } else {
+                      const bankAcc = bankDpaAccounts.find(a => a.account === rincianModal.kodeRekening);
+                      if (bankAcc) {
+                        const updatedBankAcc = {
+                          ...bankAcc,
+                          pagu: totalItemsPagu > 0 ? totalItemsPagu : bankAcc.pagu,
+                          rincianCount: validItems.length,
+                          verified: true,
+                        };
+                        await saveDpaAccountsToDB([updatedBankAcc], bankAcc.fileName || dpaName, newDpaRincian);
+                      }
+                    }
                     
                     setRincianModal(null);
                     alert(`✅ ${validItems.length} item rincian diselaraskan & disinkronkan ke Step 3 Survei HPS untuk rekening ${rincianModal.kodeRekening}!`);
@@ -1293,6 +1544,7 @@ export default function Step2UploadDPA() {
             satkerId={satkerId} 
             packageMetadata={packageMetadata}
             dpaRincian={dpaRincian}
+            onValidationChange={setRakValidation}
           />
         )}
 
@@ -1571,8 +1823,15 @@ export default function Step2UploadDPA() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setStep(3)}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition-all shadow-sm hover:shadow active:scale-98"
+                      onClick={() => {
+                        if (!canProceedToStep3(false)) return;
+                        setStep(3);
+                      }}
+                      className={`text-white text-xs font-bold px-5 py-2.5 rounded-xl transition-all shadow-sm hover:shadow active:scale-98 ${
+                        dpaAccounts?.length > 0 && !rakValidation.isLoading && !rakValidation.isValid
+                          ? 'bg-slate-400 cursor-not-allowed'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
                     >
                       Lanjut ke Penetapan HPS →
                     </button>
@@ -1587,6 +1846,292 @@ export default function Step2UploadDPA() {
           </div>
         )}
       </div>
+
+      {/* ── MODAL BANK DPA SATKER (PILIH REKENING TANPA UPLOAD ULANG) ── */}
+      {showBankDpaModal && createPortal(
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-800 flex items-center gap-2">
+                  <Database className="w-4 h-4 text-indigo-600" />
+                  <span>Bank DPA Satker — Pilih Rekening untuk Paket Ini</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Pilih kode rekening yang dibutuhkan untuk No. SIRUP / acara ini tanpa perlu mengunggah ulang PDF DPA.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBankDpaModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-6 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={bankDpaSearch}
+                  onChange={(e) => setBankDpaSearch(e.target.value)}
+                  placeholder="Cari berdasarkan Kode Rekening atau Uraian Belanja..."
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-indigo-500 outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const autoCodes = getAutoSelectedBankCodes(bankDpaAccounts, selectedPack, namaAcara, areAccountsCompatible);
+                  setBankDpaSelectedCodes(autoCodes);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition-colors shrink-0"
+                title="Pilih rekening yang paling sesuai dengan paket SIRUP secara otomatis"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Pilih Otomatis</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBankDpaSelectedCodes(new Set())}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold transition-colors shrink-0"
+                title="Kosongkan semua centangan"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Kosongkan</span>
+              </button>
+              {selectedPack?.mak && (
+                <span className="text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1.5 rounded-lg shrink-0">
+                  MAK SIRUP: {selectedPack.mak}
+                </span>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {bankDpaAccounts.length === 0 ? (
+                <div className="text-center py-10 text-xs text-slate-400">
+                  Belum ada rekening DPA tersimpan di Bank DPA Satker untuk tahun ini. Silakan upload DPA parsial terlebih dahulu.
+                </div>
+              ) : (
+                bankDpaAccounts
+                  .filter(acc => {
+                    const q = bankDpaSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (acc.account || '').toLowerCase().includes(q) || (acc.name || '').toLowerCase().includes(q);
+                  })
+                  .map(acc => ({
+                    acc,
+                    match: scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible),
+                  }))
+                  .sort((a, b) => b.match.score - a.match.score || (a.acc.account || '').localeCompare(b.acc.account || ''))
+                  .map(({ acc, match }, idx) => {
+                    const isChecked = bankDpaSelectedCodes.has(acc.account);
+                    const isTopMatch = match.isRecommended || (idx === 0 && match.score >= 45);
+                    return (
+                      <div
+                        key={acc.account}
+                        onClick={() => {
+                          setBankDpaSelectedCodes(prev => {
+                            const next = new Set(prev);
+                            if (next.has(acc.account)) next.delete(acc.account);
+                            else next.add(acc.account);
+                            return next;
+                          });
+                        }}
+                        className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                          isChecked ? 'bg-indigo-50/70 border-indigo-300 shadow-sm' : 'bg-white border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            className="mt-1 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-slate-800">{acc.account}</span>
+                              {isTopMatch && (
+                                <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                  Rekomendasi
+                                </span>
+                              )}
+                              {match.reasons.map(reason => {
+                                const isStrongReason = reason === 'Pagu Sama' || reason === 'Cocok Uraian' || reason === 'Cocok MAK';
+                                return (
+                                  <span
+                                    key={reason}
+                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                                      isStrongReason
+                                        ? 'bg-sky-100 text-sky-800 border-sky-300'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                                    }`}
+                                  >
+                                    {reason}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            <div className="text-xs font-semibold text-slate-800 mt-0.5">{acc.name}</div>
+                            {Array.isArray(acc.items) && acc.items.length > 0 ? (
+                              <div className="mt-2 bg-white border border-slate-200 rounded-lg overflow-hidden shadow-2xs">
+                                <table className="w-full text-left border-collapse text-[11px]">
+                                  <thead>
+                                    <tr className="bg-slate-100/80 text-slate-600 border-b border-slate-200">
+                                      <th className="px-2.5 py-1.5 font-bold w-8 text-center">No</th>
+                                      <th className="px-2.5 py-1.5 font-bold">Nama Barang / Uraian</th>
+                                      <th className="px-2.5 py-1.5 font-bold text-right whitespace-nowrap">Vol</th>
+                                      <th className="px-2.5 py-1.5 font-bold text-right whitespace-nowrap">Harga Satuan</th>
+                                      <th className="px-2.5 py-1.5 font-bold text-right whitespace-nowrap">Total</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {acc.items.map((it, itemIdx) => {
+                                      const hasEmpty = !String(it.nama || '').trim() || !(Number(it.harga_satuan) > 0);
+                                      return (
+                                        <tr key={itemIdx} className={hasEmpty ? 'bg-amber-50/70' : 'bg-white'}>
+                                          <td className="px-2.5 py-1.5 text-center text-slate-500 font-mono">{itemIdx + 1}</td>
+                                          <td className="px-2.5 py-1.5 font-medium text-slate-800">
+                                            {String(it.nama || '').trim() || <span className="text-amber-700 italic font-semibold">(Uraian kosong — klik Edit Rincian)</span>}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 text-right text-slate-700 whitespace-nowrap font-mono">
+                                            {it.volume || 1} {it.satuan || ''}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 text-right text-slate-700 whitespace-nowrap font-mono">
+                                            Rp {Number(it.harga_satuan || 0).toLocaleString('id-ID')}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 text-right font-bold text-slate-900 whitespace-nowrap font-mono">
+                                            Rp {Number(it.harga_total || ((it.volume || 1) * (it.harga_satuan || 0))).toLocaleString('id-ID')}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                                Belum ada rincian item — klik Edit Rincian untuk mengisi
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            <div className="text-right">
+                              <div className="font-mono text-xs font-bold text-slate-900">
+                                Rp {Number(acc.pagu || 0).toLocaleString('id-ID')}
+                              </div>
+                            </div>
+                            {acc.id && (
+                              <button
+                                type="button"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  if (!confirm(`Hapus PERMANEN rekening ${acc.account} dari Bank DPA Satker?\n\nTindakan ini menghapus rekening dari database master DPA.`)) return;
+                                  try {
+                                    const res = await fetch(`/api/dpa/accounts/${acc.id}`, { method: 'DELETE' });
+                                    if (res.ok) {
+                                      setBankDpaAccounts(prev => prev.filter(a => a.id !== acc.id));
+                                      setBankDpaSelectedCodes(prev => {
+                                        const next = new Set(prev);
+                                        next.delete(acc.account);
+                                        return next;
+                                      });
+                                    }
+                                  } catch (err) {
+                                    alert('Gagal menghapus dari Bank DPA: ' + err.message);
+                                  }
+                                }}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
+                                title="Hapus permanen dari Bank DPA Satker"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const currentItems = (dpaRincian[acc.account]?.length > 0 ? dpaRincian[acc.account] : acc.items) || [];
+                              setRincianModal({
+                                kodeRekening: acc.account,
+                                uraian: acc.name,
+                                pagu: acc.pagu || selectedPack?.pagu || 0,
+                                items: currentItems.length > 0
+                                  ? currentItems.map((r, i) => ({ ...r, no: i + 1 }))
+                                  : [{ no: 1, nama: '', volume: 1, satuan: 'Buah', harga_satuan: 0, harga_total: 0 }],
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold transition-colors"
+                            title="Cek dan perbaiki rincian item rekening ini langsung"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Edit Rincian</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between">
+              <span className="text-xs text-slate-500">
+                Dipilih: <strong className="text-indigo-700">{bankDpaSelectedCodes.size}</strong> rekening
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBankDpaModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-white"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={bankDpaSelectedCodes.size === 0}
+                  onClick={() => {
+                    const picked = bankDpaAccounts.filter(a => bankDpaSelectedCodes.has(a.account));
+                    const nextAccounts = picked.map(p => ({
+                      account: p.account,
+                      name: p.name,
+                      pagu: p.pagu,
+                      confidence: p.confidence,
+                      ocr_engine: p.ocr_engine,
+                      pagu_method: p.pagu_method,
+                      verified: p.verified,
+                      is_valid: p.is_valid,
+                      validation_reason: p.validation_reason,
+                      rincianCount: p.rincianCount,
+                      _from_db: true,
+                    }));
+                    const mergedRincian = { ...(dpaRincian || {}) };
+                    picked.forEach(p => {
+                      if (p.items?.length > 0 && (!mergedRincian[p.account] || mergedRincian[p.account].length === 0)) {
+                        mergedRincian[p.account] = p.items;
+                      }
+                    });
+                    setDpaAccounts(nextAccounts);
+                    setDpaRincian(mergedRincian);
+                    if (!dpaName) setDpaName('Bank DPA Satker');
+                    setDpaSavedOk(true);
+                    setShowBankDpaModal(false);
+                  }}
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-40"
+                >
+                  Gunakan di Paket Ini
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Horizontal Alur Persiapan Stepper */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 mb-6 shadow-sm overflow-x-auto">

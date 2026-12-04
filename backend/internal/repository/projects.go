@@ -511,6 +511,11 @@ func (r *ProjectRepository) Finalize(id int64) error {
 		}
 	}
 
-	_, err = r.db.Exec("UPDATE projects SET status = 'Final', updated_at = NOW() WHERE id = $1", id)
+	// Jangan menimpa status yang sudah dikirim ke PP atau sudah selesai (mis. 'Terkirim ke PP', 'Selesai', dll.)
+	if p.Status == "" || p.Status == "Draft" {
+		_, err = r.db.Exec("UPDATE projects SET status = 'Final', updated_at = NOW() WHERE id = $1", id)
+	} else {
+		_, err = r.db.Exec("UPDATE projects SET updated_at = NOW() WHERE id = $1", id)
+	}
 	return err
 }

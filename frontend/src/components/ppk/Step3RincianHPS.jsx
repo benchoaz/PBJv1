@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { usePPK } from './PPKContext';
 import { DEFAULT_TEMPLATES } from '../../utils/defaultTemplates';
-import { Save, Search, RefreshCw, Camera, Sparkles, CheckCircle2, XCircle, AlertTriangle, Loader2, Check, FileText, ClipboardList, Edit3, Store, Globe, LayoutGrid, Clock, Trash2, Upload, Clipboard, Image, Calculator, Copy, ShieldCheck, TrendingDown } from 'lucide-react';
+import { Save, Search, RefreshCw, Camera, Sparkles, CheckCircle2, XCircle, AlertTriangle, Loader2, Check, FileText, ClipboardList, Edit3, Store, Globe, LayoutGrid, Clock, Trash2, Upload, Clipboard, Image, Calculator, Copy, ShieldCheck, TrendingDown, ArrowLeftRight, ExternalLink } from 'lucide-react';
 import InaprocTaxHelper from '../common/InaprocTaxHelper';
 import VendorDistanceBadge from '../common/VendorDistanceBadge';
 import { dialog } from '../../utils/dialog';
 import { getTimeConfigForPackage, getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
 import { formatTitleCase } from '../../config/maintenanceConfig';
 import { calculateItemTax, calculateLineTotalInaproc, calculatePpn11, detectItemPpnFallback, validateItemPpnWithAI } from '../../utils/ppnDetector';
+import { buildAgreedSnapshot } from '../../utils/agreedSnapshot';
 
 const getDynamicProductLink = (vendorName, keyword) => {
   if (!vendorName) return '';
@@ -81,6 +82,7 @@ export default function Step3RincianHPS() {
     negotiatedPrices, setNegotiatedPrices,
     negotiatedBeforeTaxPrices, setNegotiatedBeforeTaxPrices,
     ppnExemptItems, setPpnExemptItems,
+    agreedSnapshot, setAgreedSnapshot,
     techSpecs, setTechSpecs,
     packageMetadata, setPackageMetadata,
     selectedTplId, setSelectedTplId,
@@ -467,6 +469,58 @@ export default function Step3RincianHPS() {
       setHpsValue(totalHps.toString());
     }
   }, [hpsPrices, selectedPack, dpaRincian, getPackageItems, setHpsValue]);
+
+  const handleSwapToComparator = (item, surveyItem, compIndex) => {
+    if (!surveyData?.products || !surveyItem?.comparators?.[compIndex]) return;
+    const chosen = surveyItem.comparators[compIndex];
+
+    const previousMainAsComp = {
+      vendor: surveyItem.vendor,
+      price: surveyItem.price,
+      link: surveyItem.link || surveyItem.vendorLink || '',
+      vendorLink: surveyItem.vendorLink || surveyItem.link || '',
+      location: surveyItem.location || surveyItem.location_name || surveyItem.address || '',
+      img: surveyItem.img || null,
+      searchImg: surveyItem.searchImg || null,
+      vendorPostalCode: surveyItem.vendorPostalCode || '',
+      vendorProvince: surveyItem.vendorProvince || '',
+      vendorType: surveyItem.vendorType || '',
+    };
+
+    const nextComparators = [...surveyItem.comparators];
+    nextComparators[compIndex] = previousMainAsComp;
+
+    const newPrice = Number(chosen.price) || Number(surveyItem.price) || 0;
+    const updatedProducts = surveyData.products.map((prod) => {
+      if (prod.id === surveyItem.id || prod.name === surveyItem.name) {
+        return {
+          ...prod,
+          vendor: chosen.vendor || prod.vendor,
+          price: newPrice,
+          link: chosen.link || chosen.vendorLink || prod.link,
+          vendorLink: chosen.vendorLink || chosen.link || prod.vendorLink,
+          location: chosen.location || chosen.lokasi || prod.location || '',
+          img: chosen.img || chosen.screenshotUrl || chosen.screenshot || null,
+          searchImg: chosen.searchImg || null,
+          vendorPostalCode: chosen.vendorPostalCode || '',
+          vendorProvince: chosen.vendorProvince || '',
+          vendorType: chosen.vendorType || '',
+          comparators: nextComparators,
+        };
+      }
+      return prod;
+    });
+
+    setSurveyData({ ...surveyData, products: updatedProducts });
+
+    if (newPrice > 0) {
+      setHpsPrices((prev) => ({ ...prev, [item.name]: newPrice }));
+      const tax = calculateItemTax(newPrice, isItemPpnExempt(item.name));
+      setNegotiatedBeforeTaxPrices((prev) => ({ ...prev, [item.name]: tax.dpp }));
+      setNegotiatedPrices((prev) => ({ ...prev, [item.name]: tax.total }));
+    }
+    setIsSigned(false);
+  };
 
   const handleUpdateVendorLocation = async (vendorName, subdistrict) => {
     if (!vendorName || vendorName === 'TIDAK DITEMUKAN' || vendorName === 'PENYEDIA INAPROC') return;
@@ -1093,7 +1147,9 @@ export default function Step3RincianHPS() {
         newHpsPrices[res.name] = res.price;
         totalHpsEstimate += (res.price * qty);
         
-        // Auto-Comparator Capture
+        // Auto-Comparator Capture: bersihkan alternatif lama dulu agar hasil tidak nyangkut
+        delete newComparisons[`ITEM-${index}`];
+        delete newComparisons[`ITEM-${index}-2`];
         if (autoComparator && res.comparators && res.comparators.length > 0) {
           res.comparators.forEach((comp, cIdx) => {
             const key = cIdx === 0 ? `ITEM-${index}` : `ITEM-${index}-${cIdx + 1}`;
@@ -1101,7 +1157,7 @@ export default function Step3RincianHPS() {
               vendor: comp.vendor,
               name: comp.name,
               price: comp.price,
-              status: comp.status,
+              status: comp.status === 'Dalam Katalog' ? 'E-Katalog' : (comp.status || 'E-Katalog'),
               link: comp.link,
               alasan: comp.alasan,
               isAuto: true
@@ -1318,23 +1374,28 @@ export default function Step3RincianHPS() {
           }));
         }
 
-        if (autoComparator && singleRes.comparators && singleRes.comparators.length > 0) {
-          setComparisons(prev => {
-            const newComps = { ...prev };
+        setComparisons(prev => {
+          const newComps = { ...prev };
+          delete newComps[`ITEM-${productIndex}`];
+          delete newComps[`ITEM-${productIndex}-2`];
+          if (autoComparator && singleRes.comparators && singleRes.comparators.length > 0) {
             singleRes.comparators.forEach((comp, cIdx) => {
               const key = cIdx === 0 ? `ITEM-${productIndex}` : `ITEM-${productIndex}-${cIdx + 1}`;
               newComps[key] = {
                 vendor: comp.vendor,
                 name: comp.name,
                 price: comp.price,
-                status: comp.status,
+                status: comp.status === 'Dalam Katalog' ? 'E-Katalog' : (comp.status || 'E-Katalog'),
                 link: comp.link,
                 alasan: comp.alasan,
                 isAuto: true
               };
             });
-            return newComps;
-          });
+          }
+          return newComps;
+        });
+
+        if (autoComparator && singleRes.comparators && singleRes.comparators.length > 0) {
           
           const comp = singleRes.comparators[0];
 
@@ -2253,25 +2314,25 @@ export default function Step3RincianHPS() {
                     </div>
                   </div>
 
-                  <div className="w-full">
-                    <table className="w-full text-xs text-left border-collapse block md:table md:min-w-[850px]">
+                  <div className="w-full overflow-x-auto rounded-xl border border-slate-200/80 bg-white shadow-2xs">
+                    <table className="w-full text-xs text-left border-collapse block md:table md:min-w-[1060px]">
                       <thead className="hidden md:table-header-group">
-                        <tr className="text-slate-500 border-b border-slate-200 font-bold uppercase text-[9px] tracking-wider bg-slate-50/50">
-                          <th className="py-2.5 px-3 w-8 text-center rounded-l-xl">No</th>
-                          <th className="py-2.5 px-2">Nama Barang / Rincian DPA</th>
-                          <th className="py-2.5 px-2">Referensi e-Katalog</th>
-                          <th className="py-2.5 px-2 text-center w-12">Qty</th>
-                          <th className="py-2.5 px-2 text-right w-28">Pagu DPA (Rp)</th>
-                          <th className="py-2.5 px-3 text-right w-36">Harga Tayang E-Katalog (Rp)</th>
-                          <th className="py-2.5 px-3 text-right w-64 text-indigo-700 bg-indigo-50/60">
+                        <tr className="text-slate-500 border-b border-slate-200 font-bold uppercase text-[9.5px] tracking-wider bg-slate-50/90">
+                          <th className="py-3 px-2.5 w-10 text-center">No</th>
+                          <th className="py-3 px-3 min-w-[230px]">Nama Barang / Rincian DPA</th>
+                          <th className="py-3 px-3 min-w-[215px]">Referensi e-Katalog</th>
+                          <th className="py-3 px-2 text-center w-16">Qty</th>
+                          <th className="py-3 px-3 text-right min-w-[115px]">Pagu DPA (Rp)</th>
+                          <th className="py-3 px-3 text-right min-w-[138px]">Harga Tayang (Rp)</th>
+                          <th className="py-3 px-3 text-right min-w-[240px] text-indigo-700 bg-indigo-50/70">
                             <div className="flex flex-col items-end">
                               <span>Harga Negosiasi (Rp)</span>
-                              <span className="text-[8px] font-bold text-emerald-700 normal-case tracking-normal">
+                              <span className="text-[8.5px] font-semibold text-emerald-700 normal-case tracking-normal">
                                 Input e-Katalog: Sblm Pajak (DPP)
                               </span>
                             </div>
                           </th>
-                          <th className="py-2.5 px-3 text-right rounded-r-xl">Total Kesepakatan (Rp)</th>
+                          <th className="py-3 px-3 text-right min-w-[125px]">Total Kesepakatan (Rp)</th>
                         </tr>
                       </thead>
                       <tbody className="block md:table-row-group">
@@ -2300,8 +2361,8 @@ export default function Step3RincianHPS() {
 
                             return (
                               <React.Fragment key={item.no || idx}>
-                              <tr className={`block md:table-row bg-white md:bg-transparent border border-slate-200 md:border-x-0 md:border-t-0 md:border-b-slate-100 rounded-xl md:rounded-none mb-4 md:mb-0 p-4 md:p-0 relative hover:bg-slate-50/60 transition-colors ${isOverbudget ? 'bg-rose-50/50' : ''}`}>
-                                <td className="hidden md:table-cell py-3 px-3 text-center text-slate-400 font-bold">
+                              <tr className={`block md:table-row bg-white md:bg-transparent border border-slate-200 md:border-x-0 md:border-t-0 md:border-b md:border-b-slate-100 rounded-xl md:rounded-none mb-4 md:mb-0 p-4 md:p-0 relative hover:bg-slate-50/60 transition-colors ${isOverbudget ? 'bg-rose-50/50' : ''}`}>
+                                <td className="hidden md:table-cell py-4 px-2.5 text-center text-slate-400 font-bold align-top">
                                   <div className="flex flex-col items-center justify-center gap-1">
                                     <span>{idx + 1}</span>
                                     <button
@@ -2314,7 +2375,7 @@ export default function Step3RincianHPS() {
                                     </button>
                                   </div>
                                 </td>
-                                <td className="block md:table-cell py-2 md:py-3 px-0 md:px-2 text-slate-800">
+                                <td className="block md:table-cell py-2 md:py-4 px-0 md:px-3 text-slate-800 align-top">
                                   <div className="md:hidden flex justify-between items-center mb-2 border-b border-dashed border-slate-200 pb-2">
                                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Item #{idx + 1}</span>
                                     <button
@@ -2327,13 +2388,13 @@ export default function Step3RincianHPS() {
                                       <span>Hapus Barang</span>
                                     </button>
                                   </div>
-                                  <div className="font-bold">{item.name}</div>
-                                  <span className="text-[10px] text-slate-450 block font-normal mt-0.5 mb-2">Satuan: {item.unit}</span>
+                                  <div className="font-bold text-slate-800 leading-snug">{item.name}</div>
+                                  <span className="text-[10px] text-slate-500 block font-normal mt-1 mb-2">Satuan: {item.unit}</span>
                                   
                                   {/* Input Parameter Teknis Produk */}
-                                  <div className="flex flex-col gap-1 mt-1.5 max-w-xs">
+                                  <div className="flex flex-col gap-1 mt-1.5">
                                     <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Parameter Teknis / Spesifikasi Mutu:</span>
-                                    <div className="flex gap-1.5 items-center">
+                                    <div className="flex gap-1.5 items-stretch">
                                       <textarea
                                         value={item.spesifikasi || ''}
                                         onChange={(e) => {
@@ -2347,8 +2408,8 @@ export default function Step3RincianHPS() {
                                             setIsSigned(false);
                                           }
                                         }}
-                                        placeholder="Contoh: Ukuran 0.8 mm, tinta hitam, nyaman digenggam..."
-                                        className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-[10px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-y min-h-[36px]"
+                                        placeholder="Contoh: Ukuran, spesifikasi teknis..."
+                                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[10px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-y min-h-[42px]"
                                       />
                                       <button
                                         type="button"
@@ -2471,17 +2532,67 @@ export default function Step3RincianHPS() {
                                         <span className="text-[8px] font-bold text-amber-600 bg-amber-50 px-1 py-0.5 rounded border border-amber-200 w-fit mt-0.5" title="Menggunakan screenshot hasil pencarian karena halaman detail error/diblokir">⚠️ Mode Pencarian</span>
                                       )}
 
-                                      {/* Tampilkan Penyedia Potensial Lainnya */}
-                                      {surveyItem.comparators && surveyItem.comparators.length > 0 && (
-                                        <div className="mt-1.5 flex flex-col gap-0.5 border-t border-slate-100 pt-1.5">
-                                          <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Penyedia Potensial:</span>
-                                          {surveyItem.comparators.map((comp, cIdx) => (
-                                            <a key={cIdx} href={comp.link} target="_blank" rel="noopener noreferrer" className="text-[9px] text-blue-600 hover:text-blue-800 hover:underline truncate max-w-[150px] flex items-center gap-1" title={`${comp.vendor} - Rp ${(comp.price || 0).toLocaleString('id-ID')}`}>
-                                              <span className="text-slate-400">↳</span> {comp.vendor}
-                                            </a>
-                                          ))}
+                                      {/* Tampilkan Penyedia Potensial Lainnya dengan tombol 1-klik Pindah */}
+                                      {surveyItem.comparators && surveyItem.comparators.length > 0 && (() => {
+                                        const mainVendorNorm = (surveyItem.vendor || '').trim().toUpperCase();
+                                        const seenCompVendors = new Set([mainVendorNorm]);
+                                        const uniqueComps = surveyItem.comparators
+                                          .map((comp, cIdx) => ({ comp, cIdx }))
+                                          .filter(({ comp }) => {
+                                            const vNorm = (comp.vendor || '').trim().toUpperCase();
+                                            if (!vNorm || seenCompVendors.has(vNorm)) return false;
+                                            seenCompVendors.add(vNorm);
+                                            return true;
+                                          });
+                                        if (uniqueComps.length === 0) return null;
+                                        return (
+                                        <div className="mt-2 flex flex-col gap-1 border-t border-slate-100 pt-1.5 w-full">
+                                          <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Penyedia Potensial (Klik Pindah):</span>
+                                          {uniqueComps.map(({ comp, cIdx }) => {
+                                            const compLoc = comp.location || comp.lokasi || '';
+                                            const compPrice = Number(comp.price) || 0;
+                                            return (
+                                              <div
+                                                key={cIdx}
+                                                className="flex items-center justify-between gap-1 bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 rounded-lg px-1.5 py-1 transition-colors"
+                                              >
+                                                <div className="min-w-0 flex-1">
+                                                  <div className="text-[9px] font-semibold text-slate-700 truncate" title={comp.name ? `${comp.vendor} — ${comp.name}` : comp.vendor}>
+                                                    {comp.vendor}
+                                                  </div>
+                                                  <div className="text-[8px] text-slate-500 font-mono truncate">
+                                                    {compPrice > 0 ? `Rp ${compPrice.toLocaleString('id-ID')}` : '-'}
+                                                    {compLoc ? ` · ${compLoc}` : ''}
+                                                  </div>
+                                                </div>
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleSwapToComparator(item, surveyItem, cIdx)}
+                                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[8.5px] font-bold transition-colors cursor-pointer"
+                                                    title={`Pindah ke penyedia ${comp.vendor}`}
+                                                  >
+                                                    <ArrowLeftRight className="w-2.5 h-2.5" />
+                                                    <span>Pindah</span>
+                                                  </button>
+                                                  {comp.link && (
+                                                    <a
+                                                      href={comp.link}
+                                                      target="_blank"
+                                                      rel="noopener noreferrer"
+                                                      className="p-0.5 text-slate-400 hover:text-indigo-600"
+                                                      title="Buka produk di tab baru"
+                                                    >
+                                                      <ExternalLink className="w-2.5 h-2.5" />
+                                                    </a>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
                                         </div>
-                                      )}
+                                        );
+                                      })()}
                                     </div>
                                   ) : surveyItem ? (
                                     <div className="flex flex-col gap-1 max-w-[150px]">
@@ -2504,7 +2615,7 @@ export default function Step3RincianHPS() {
                                     </button>
                                   )}
                                 </td>
-                                <td className="block md:table-cell py-2 md:py-3 px-0 md:px-2 text-left md:text-center font-bold text-slate-700">
+                                <td className="block md:table-cell py-2 md:py-4 px-0 md:px-2 text-left md:text-center font-bold text-slate-700 align-top">
                                   <div className="flex md:block items-center justify-between mt-2 md:mt-0 pt-2 md:pt-0 border-t border-dashed border-slate-200 md:border-0">
                                     <span className="md:hidden text-[9px] font-bold text-slate-400 uppercase tracking-wider inline-block w-32">Qty:</span>
                                     <input
@@ -2561,7 +2672,7 @@ export default function Step3RincianHPS() {
                                   />
                                   </div>
                                 </td>
-                                <td className={`block md:table-cell py-2 md:py-3 px-0 md:px-2 text-left md:text-right font-mono transition-colors ${unitHpsPrice !== item.price ? 'text-slate-400' : 'text-slate-500'}`}>
+                                <td className={`block md:table-cell py-2 md:py-4 px-0 md:px-3 text-left md:text-right font-mono align-top transition-colors ${unitHpsPrice !== item.price ? 'text-slate-400' : 'text-slate-600'}`}>
                                   <div className="flex md:block items-center justify-between">
                                     <span className="md:hidden text-[9px] font-bold text-slate-400 uppercase tracking-wider inline-block w-32 font-sans">Pagu DPA:</span>
                                     <div>
@@ -2572,9 +2683,9 @@ export default function Step3RincianHPS() {
                                     </div>
                                   </div>
                                 </td>
-                                <td className="block md:table-cell py-2 md:py-3 px-0 md:px-2 text-right mt-2 md:mt-0">
+                                <td className="block md:table-cell py-2 md:py-4 px-0 md:px-3 text-right mt-2 md:mt-0 align-top">
                                   <div className="md:hidden text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 text-left">Harga Tayang:</div>
-                                  <div className="relative inline-block w-full">
+                                  <div className="relative inline-block w-full min-w-[122px]">
                                     <span className={`absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-[10px] ${isOverbudget ? 'text-rose-500' : (unitHpsPrice < item.price ? 'text-emerald-500' : 'text-slate-400')}`}>Rp</span>
                                     <input
                                       type="number"
@@ -2597,16 +2708,16 @@ export default function Step3RincianHPS() {
                                         setIsSigned(false);
                                         if (step === 4) setStep(3);
                                       }}
-                                      className={`w-full bg-slate-50 border rounded-xl py-1.5 pl-7 pr-2 text-xs font-mono font-bold text-right focus:ring-2 outline-none transition-all ${isOverbudget ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-200 text-rose-700 bg-rose-50/50' : (unitHpsPrice < item.price ? 'border-emerald-200 focus:border-emerald-400 focus:ring-emerald-100 text-emerald-700 bg-emerald-50/40' : 'border-slate-200 focus:border-indigo-500 focus:ring-indigo-150 text-slate-800')}`}
+                                      className={`w-full bg-slate-50 border rounded-xl py-1.5 pl-7 pr-2.5 text-xs font-mono font-bold text-right focus:ring-2 outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${isOverbudget ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-200 text-rose-700 bg-rose-50/50' : (unitHpsPrice < item.price ? 'border-emerald-200 focus:border-emerald-400 focus:ring-emerald-100 text-emerald-700 bg-emerald-50/40' : 'border-slate-200 focus:border-indigo-500 focus:ring-indigo-150 text-slate-800')}`}
                                       title="Harga tayang resmi e-Katalog LKPP (termasuk pajak)"
                                     />
                                   </div>
-                                  <div className="text-[8.5px] text-slate-400 font-sans text-right mt-0.5" title={isItemPpnExempt(item.name) ? "Bebas PPN (PBJT Daerah 0%)" : "Nilai sebelum PPN 11% (DPP)"}>
+                                  <div className="text-[9px] text-slate-400 font-sans text-right mt-1 whitespace-nowrap" title={isItemPpnExempt(item.name) ? "Bebas PPN (PBJT Daerah 0%)" : "Nilai sebelum PPN 11% (DPP)"}>
                                     Sblm PPN: Rp {(isItemPpnExempt(item.name) ? unitHpsPrice : Math.floor(unitHpsPrice / 1.11)).toLocaleString('id-ID')}
                                   </div>
                                   {isOverbudget && <div className="text-[9px] font-bold text-rose-500 text-right mt-1 animate-pulse">⚠️ Melebihi Pagu</div>}
                                 </td>
-                                <td className="block md:table-cell py-2 md:py-3 px-0 md:px-2 text-right mt-2 md:mt-0 bg-indigo-50/20 md:bg-indigo-50/30">
+                                <td className="block md:table-cell py-2 md:py-4 px-0 md:px-3 text-right mt-2 md:mt-0 bg-indigo-50/20 md:bg-indigo-50/30 align-top">
                                   <div className="md:hidden text-[9px] font-bold text-indigo-700 uppercase tracking-wider mb-1.5 text-left">Harga Negosiasi:</div>
                                   {(() => {
                                     const isExempt = isItemPpnExempt(item.name);
@@ -3310,6 +3421,20 @@ export default function Step3RincianHPS() {
                         if (!ok) return;
                       }
                       setHpsValue(totalHps.toString());
+                      const snapshot = buildAgreedSnapshot({
+                        hpsValue: totalHps.toString(),
+                        hpsPrices,
+                        negotiatedPrices,
+                        negotiatedBeforeTaxPrices,
+                        ppnExemptItems,
+                        items,
+                        dpaRincian,
+                        surveyData,
+                        selectedPack,
+                        agreedTotal: totalNego,
+                        hpsTotal: totalHps,
+                      });
+                      setAgreedSnapshot(snapshot);
                       dialog.success(`Nilai ${isHpsExemptSelected ? 'Ref. Harga Tayang' : 'HPS Resmi'} telah disetujui:\n\nRp ${totalHps.toLocaleString('id-ID')}\n\nTotal Kesepakatan Negosiasi:\nRp ${totalNego.toLocaleString('id-ID')}${totalSavings > 0 ? `\n\n(Hemat: Rp ${totalSavings.toLocaleString('id-ID')} / ${savingPct}%)` : ''}`, 'HPS & Negosiasi Disetujui');
                     };
 
@@ -3362,8 +3487,13 @@ export default function Step3RincianHPS() {
                           </div>
                         </div>
 
-                        {(isZeroKas || isOverKas || needsInaprocDiscount) && (
+                        {(isZeroKas || isOverKas || needsInaprocDiscount || (agreedSnapshot && Number(agreedSnapshot.agreedTotal || 0) > 0 && Math.abs(Number(agreedSnapshot.agreedTotal) - totalNego) > 1)) && (
                           <div className="flex flex-wrap gap-2 text-[11px]">
+                            {agreedSnapshot && Number(agreedSnapshot.agreedTotal || 0) > 0 && Math.abs(Number(agreedSnapshot.agreedTotal) - totalNego) > 1 && (
+                              <span className="bg-indigo-50 text-indigo-800 border border-indigo-200 px-2.5 py-1 rounded-lg font-semibold">
+                                🔒 Harga disepakati awal masih aktif: Rp {Number(agreedSnapshot.agreedTotal).toLocaleString('id-ID')} — klik "Setujui HPS & Negosiasi" untuk memperbarui kesepakatan.
+                              </span>
+                            )}
                             {isZeroKas && (
                               <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg font-semibold">
                                 ⚠️ Kas Tersedia RAK Triwulan berjalan Rp 0 — pastikan RAK/SPD tersedia sebelum kontrak.

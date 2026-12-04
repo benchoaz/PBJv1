@@ -143,6 +143,9 @@ func (h *ReportHandler) GetAbsorptionReport(w http.ResponseWriter, r *http.Reque
 				Volume float64 `json:"volume"`
 				Price  float64 `json:"price"`
 			} `json:"items"`
+			AgreedSnapshot *struct {
+				AgreedTotal float64 `json:"agreedTotal"`
+			} `json:"agreedSnapshot"`
 		}
 
 		if p.Description != "" {
@@ -162,6 +165,8 @@ func (h *ReportHandler) GetAbsorptionReport(w http.ResponseWriter, r *http.Reque
 			} else {
 				realisasi = float64(b.NegotiatedPrice + b.ShippingCost)
 			}
+		} else if descData.AgreedSnapshot != nil && descData.AgreedSnapshot.AgreedTotal > 0 {
+			realisasi = descData.AgreedSnapshot.AgreedTotal
 		} else {
 			// Fallback: hitung dari items atau surveyData.products + dpaRincian jika record BAHP terpisah belum ada
 			if len(descData.Items) > 0 {
