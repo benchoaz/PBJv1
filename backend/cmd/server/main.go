@@ -66,6 +66,29 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to auto-migrate models: %v", err)
 	}
+	// Normalize legacy GORM snake_case column n_ip -> nip on official_histories and remove duplicate baseline rows
+	gormDB.Exec(`
+		DO $$
+		BEGIN
+			IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='official_histories' AND column_name='n_ip') THEN
+				IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='official_histories' AND column_name='nip') THEN
+					UPDATE official_histories SET nip = COALESCE(NULLIF(nip, ''), n_ip) WHERE COALESCE(nip, '') = '';
+					ALTER TABLE official_histories DROP COLUMN n_ip;
+				ELSE
+					ALTER TABLE official_histories RENAME COLUMN n_ip TO nip;
+				END IF;
+			END IF;
+		END $$;
+	`)
+	gormDB.Exec(`
+		DELETE FROM official_histories a
+		USING official_histories b
+		WHERE a.id > b.id
+		  AND a.satker_id = b.satker_id
+		  AND a.tahun_anggaran = b.tahun_anggaran
+		  AND UPPER(a.role) = UPPER(b.role)
+		  AND COALESCE(a.nip, '') = COALESCE(b.nip, '')
+	`)
 	// Backfill tahun_anggaran on existing projects/packages so 2026 data is preserved cleanly across year transitions
 	gormDB.Exec("UPDATE projects SET tahun_anggaran = EXTRACT(YEAR FROM created_at)::int WHERE tahun_anggaran IS NULL OR tahun_anggaran = 0")
 	gormDB.Exec("UPDATE packages SET tahun_anggaran = EXTRACT(YEAR FROM created_at)::int WHERE tahun_anggaran IS NULL OR tahun_anggaran = 0")
@@ -82,39 +105,129 @@ func main() {
 		  AND (COALESCE(ppk_nip, '') = '' OR COALESCE(pp_nip, '') = '')
 	`)
 
-	// Seed baseline official_histories for active PPK/PP/KPA users if history table is empty
-	var histCount int64
-	gormDB.Model(&models.OfficialHistory{}).Count(&histCount)
-	if histCount == 0 {
-		var activeOfficials []models.User
-		gormDB.Where("is_active = ? AND UPPER(role) IN ?", true, []string{"PPK", "PP", "KPA"}).Find(&activeOfficials)
-		currentYr := time.Now().Year()
-		for i := range activeOfficials {
-			u := activeOfficials[i]
-			satkers := strings.Split(u.IdSatker, ",")
-			primarySatker := strings.TrimSpace(satkers[0])
-			if primarySatker == "" {
+	// Seed baseline official_histories from users table (including already-replaced PPK/PP officials for audit continuity)
+	var allOfficials []models.User
+	gormDB.Where("UPPER(role) IN ?", []string{"PPK", "PP", "KPA"}).Order("created_at ASC, id ASC").Find(&allOfficials)
+	currentYr := time.Now().Year()
+	// Group by satker+role to link replaced predecessors cleanly
+	type satkerRoleKey struct{ satker, role string }
+	grouped := map[satkerRoleKey][]models.User{}
+	for _, u := range allOfficials {
+		satkers := strings.Split(u.IdSatker, ",")
+		primarySatker := strings.TrimSpace(satkers[0])
+		if primarySatker == "" {
+			continue
+		}
+		k := satkerRoleKey{primarySatker, strings.ToUpper(u.Role)}
+		grouped[k] = append(grouped[k], u)
+	}
+	for k, list := range grouped {
+		for idx, u := range list {
+			var exists int64
+			gormDB.Model(&models.OfficialHistory{}).
+				Where("satker_id = ? AND role = ? AND nip = ?", k.satker, k.role, u.NIP).
+				Count(&exists)
+			if exists > 0 {
 				continue
 			}
 			effFrom := time.Date(currentYr, 1, 1, 0, 0, 0, 0, time.Local)
 			if u.CreatedAt != nil && !u.CreatedAt.IsZero() {
 				effFrom = *u.CreatedAt
 			}
+			var effTo *time.Time
+			if !u.IsActive {
+				if idx+1 < len(list) && list[idx+1].CreatedAt != nil && !list[idx+1].CreatedAt.IsZero() {
+					t := *list[idx+1].CreatedAt
+					effTo = &t
+				} else if u.UpdatedAt != nil && !u.UpdatedAt.IsZero() {
+					t := *u.UpdatedAt
+					effTo = &t
+				}
+			}
+			var replacedUID *int64
+			var replacedName string
+			if idx > 0 {
+				prev := list[idx-1]
+				pid := prev.ID
+				replacedUID = &pid
+				replacedName = prev.Name
+			}
+			alasan := "Baseline Pejabat Aktif Awal"
+			if !u.IsActive {
+				alasan = u.InactiveReason
+				if alasan == "" {
+					alasan = "Pindah Tugas / Mutasi"
+				}
+			} else if idx > 0 {
+				alasan = "Pengangkatan Pejabat Pengganti"
+			}
 			uid := u.ID
 			gormDB.Create(&models.OfficialHistory{
-				SatkerID:      primarySatker,
-				TahunAnggaran: currentYr,
-				Role:          strings.ToUpper(u.Role),
-				UserID:        &uid,
-				Nama:          u.Name,
-				NIP:           u.NIP,
-				Jabatan:       u.Department,
-				EffectiveFrom: effFrom,
-				Alasan:        "Baseline Pejabat Aktif Awal",
-				CreatedBy:     "system",
+				SatkerID:       k.satker,
+				TahunAnggaran:  effFrom.Year(),
+				Role:           k.role,
+				UserID:         &uid,
+				Nama:           u.Name,
+				NIP:            u.NIP,
+				Jabatan:        u.Department,
+				EffectiveFrom:  effFrom,
+				EffectiveTo:    effTo,
+				ReplacedUserID: replacedUID,
+				ReplacedNama:   replacedName,
+				Alasan:         alasan,
+				CreatedBy:      "system",
 			})
 		}
 	}
+
+	// Fallback backfill: for legacy projects that had no namaPpk/nipPpk in docSettings JSON,
+	// match by created_at within (effective_from, effective_to), then fallback to active PPK/PP.
+	gormDB.Exec(`
+		UPDATE projects p
+		SET
+			ppk_user_id = COALESCE(p.ppk_user_id, oh.user_id),
+			ppk_name    = COALESCE(NULLIF(p.ppk_name, ''), oh.nama),
+			ppk_nip     = COALESCE(NULLIF(p.ppk_nip, ''), oh.nip)
+		FROM (
+			SELECT DISTINCT ON (p2.id)
+				p2.id AS project_id, oh2.user_id, oh2.nama, oh2.nip
+			FROM projects p2
+			JOIN official_histories oh2
+			  ON oh2.satker_id = p2.id_satker
+			 AND oh2.tahun_anggaran = p2.tahun_anggaran
+			 AND UPPER(oh2.role) = 'PPK'
+			 AND (oh2.effective_to IS NULL OR p2.created_at < oh2.effective_to)
+			ORDER BY p2.id,
+			  CASE WHEN p2.created_at >= oh2.effective_from THEN 0 ELSE 1 END,
+			  oh2.effective_from DESC,
+			  oh2.id DESC
+		) oh
+		WHERE p.id = oh.project_id
+		  AND COALESCE(p.ppk_nip, '') = ''
+	`)
+	gormDB.Exec(`
+		UPDATE projects p
+		SET
+			pp_user_id = COALESCE(p.pp_user_id, oh.user_id),
+			pp_name    = COALESCE(NULLIF(p.pp_name, ''), oh.nama),
+			pp_nip     = COALESCE(NULLIF(p.pp_nip, ''), oh.nip)
+		FROM (
+			SELECT DISTINCT ON (p2.id)
+				p2.id AS project_id, oh2.user_id, oh2.nama, oh2.nip
+			FROM projects p2
+			JOIN official_histories oh2
+			  ON oh2.satker_id = p2.id_satker
+			 AND oh2.tahun_anggaran = p2.tahun_anggaran
+			 AND UPPER(oh2.role) = 'PP'
+			 AND (oh2.effective_to IS NULL OR p2.created_at < oh2.effective_to)
+			ORDER BY p2.id,
+			  CASE WHEN p2.created_at >= oh2.effective_from THEN 0 ELSE 1 END,
+			  oh2.effective_from DESC,
+			  oh2.id DESC
+		) oh
+		WHERE p.id = oh.project_id
+		  AND COALESCE(p.pp_nip, '') = ''
+	`)
 
 	// Seed default users if none exist
 	var count int64

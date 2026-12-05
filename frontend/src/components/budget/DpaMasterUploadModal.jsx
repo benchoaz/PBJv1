@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { X, UploadCloud, FileText, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '../../utils/dpaFileHash';
 import { useFiscalYear } from '../../hooks/useFiscalYear';
+import { useAuth } from '../../hooks/useAuth';
+import { extractPermendagriOpds, confirmOpdMismatchOrThrow } from '../../utils/opdValidator';
 
 function mergePermendagriDpa(existing, incoming) {
   if (!existing || !Array.isArray(existing.program) || existing.program.length === 0) {
@@ -58,6 +60,7 @@ function mergePermendagriDpa(existing, incoming) {
 }
 
 export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
+  const { user } = useAuth();
   const { activeYear, refreshFiscalYears } = useFiscalYear();
   const [file, setFile] = useState(null);
   const [isParsing, setIsParsing] = useState(false);
@@ -151,6 +154,12 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
       if (!parsed.success || !Array.isArray(parsed.program) || parsed.program.length === 0) {
         throw new Error(parsed.detail || 'Tidak ditemukan formulir DPA Rincian Belanja SKPD pada file PDF tersebut.');
       }
+
+      confirmOpdMismatchOrThrow({
+        userDepartment: user?.department,
+        detectedOpds: extractPermendagriOpds(parsed),
+        docType: 'Master DPA',
+      });
 
       setStatusText('Menggabungkan & menyimpan struktur hierarki Program/Kegiatan/Sub-Kegiatan...');
       const settingKey = `master_dpa_permendagri_${targetSatker}_${year}`;

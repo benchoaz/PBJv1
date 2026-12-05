@@ -1744,11 +1744,15 @@ def extract_global_metadata(text: str) -> dict:
                         meta["waktu_pelaksanaan"] = lines[j].replace(':', '', 1).strip()
                         break
 
-        # 6. SKPD
-        if not meta["nama_skpd"] and re.search(r'SKPD\s*:', line, re.IGNORECASE):
-            match = re.search(r'SKPD\s*:\s*(.+)', line, re.IGNORECASE)
-            if match and match.group(1).strip():
-                meta["nama_skpd"] = match.group(1).strip()
+        # 6. SKPD / Organisasi / Unit
+        if not meta["nama_skpd"] and re.search(r'^(?:SKPD|Organisasi|Unit(?:\s*SKPD)?)\b', line, re.IGNORECASE):
+            match = re.search(r'^(?:SKPD|Organisasi|Unit(?:\s*SKPD)?)\s*(?::\s*(.*))?$', line, re.IGNORECASE)
+            if match:
+                val = (match.group(1) or '').strip()
+                if not val and i + 1 < len(lines):
+                    val = lines[i + 1].lstrip(':').strip()
+                if val and not STOP_LABELS.match(val):
+                    meta["nama_skpd"] = val
 
         # 7. Nilai Anggaran
         if not meta["nilai_anggaran"] and re.search(r'Nilai\s*Anggaran\s*:', line, re.IGNORECASE):

@@ -10,7 +10,7 @@ type OfficialHistory struct {
 	Role            string     `json:"role" gorm:"index;not null"` // PPK, PP, KPA, PA
 	UserID          *int64     `json:"user_id,omitempty" gorm:"index"`
 	Nama            string     `json:"nama" gorm:"not null"`
-	NIP             string     `json:"nip" gorm:"index"`
+	NIP             string     `json:"nip" gorm:"column:nip;index"`
 	Jabatan         string     `json:"jabatan,omitempty"`
 	NomorSK         string     `json:"nomor_sk,omitempty"`
 	TanggalSK       string     `json:"tanggal_sk,omitempty"`

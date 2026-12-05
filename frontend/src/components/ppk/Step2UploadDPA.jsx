@@ -5,6 +5,7 @@ import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { FileText, CheckCircle2, Edit3, Trash2, PlusCircle, AlertTriangle, XCircle, Loader2, RefreshCw, Zap, Sparkles, FolderOpen, Save, Check, Link, Database, Search, RotateCcw } from 'lucide-react';
 import SmartRAKGrid from './SmartRAKGrid';
 import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '../../utils/dpaFileHash';
+import { confirmOpdMismatchOrThrow } from '../../utils/opdValidator';
 
 
 // ─── Utility: skor kecocokan rekening Bank DPA terhadap paket SIRUP & acara ───
@@ -687,6 +688,14 @@ export default function Step2UploadDPA() {
                     const result = await response.json()
                     if (!result.success || !result.rekening || result.rekening.length === 0) {
                       throw new Error('Tidak ditemukan rekening belanja di berkas DPA ini.')
+                    }
+
+                    if (result.nama_skpd) {
+                      confirmOpdMismatchOrThrow({
+                        userDepartment: currentUser?.department,
+                        detectedOpds: [result.nama_skpd],
+                        docType: 'DPA Paket',
+                      });
                     }
                     
                     // 3.5. Otomatis isi Metadata Paket dari hasil DPA (jika ada)

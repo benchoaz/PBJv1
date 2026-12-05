@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { X, UploadCloud, FileSpreadsheet, FileText, Loader2, AlertCircle } from 'lucide-react';
 import { useFiscalYear } from '../../hooks/useFiscalYear';
+import { useAuth } from '../../hooks/useAuth';
+import { confirmOpdMismatchOrThrow } from '../../utils/opdValidator';
 
 export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
+  const { user } = useAuth();
   const { activeYear } = useFiscalYear();
   const [file, setFile] = useState(null);
   const [isParsing, setIsParsing] = useState(false);
@@ -137,6 +140,12 @@ export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
       if (!Array.isArray(parsedData) || parsedData.length === 0) {
         throw new Error(parsedDataRaw.pesan || "AI gagal mengekstrak data rekening dari RAK.");
       }
+
+      confirmOpdMismatchOrThrow({
+        userDepartment: user?.department,
+        detectedOpds: parsedDataRaw.nama_skpd ? [parsedDataRaw.nama_skpd] : [],
+        docType: 'Master RAK',
+      });
 
       const payload = {
         satker_id: satkerId,
