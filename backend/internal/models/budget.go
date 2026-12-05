@@ -69,9 +69,13 @@ type BudgetAccount struct {
 // DpaAccountSaved represents a saved DPA account record (parsed from DPA PDF)
 type DpaAccountSaved struct {
 	ID                uint64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	SatkerID          string     `gorm:"uniqueIndex:idx_dpa_satker_kode;not null" json:"satker_id"`
-	TahunAnggaran     int        `gorm:"uniqueIndex:idx_dpa_satker_kode;not null" json:"tahun_anggaran"`
-	KodeRekening      string     `gorm:"uniqueIndex:idx_dpa_satker_kode;not null" json:"kode_rekening"`
+	SatkerID          string     `gorm:"uniqueIndex:idx_dpa_satker_sub_kode;not null" json:"satker_id"`
+	TahunAnggaran     int        `gorm:"uniqueIndex:idx_dpa_satker_sub_kode;not null" json:"tahun_anggaran"`
+	Program           string     `gorm:"default:''" json:"program"`
+	Kegiatan          string     `gorm:"default:''" json:"kegiatan"`
+	SubKegiatan       string     `gorm:"uniqueIndex:idx_dpa_satker_sub_kode;not null;default:''" json:"sub_kegiatan"`
+	SumberDana        string     `gorm:"default:''" json:"sumber_dana"`
+	KodeRekening      string     `gorm:"uniqueIndex:idx_dpa_satker_sub_kode;not null" json:"kode_rekening"`
 	UraianRekening    string     `json:"uraian_rekening"`
 	PaguDpa           float64    `gorm:"type:decimal(18,2);default:0" json:"pagu_dpa"`
 
@@ -176,6 +180,10 @@ type SaveDpaAccountsRequest struct {
 type DpaAccountInput struct {
 	KodeRekening     string          `json:"account"`
 	UraianRekening   string          `json:"name"`
+	Program          string          `json:"program"`
+	Kegiatan         string          `json:"kegiatan"`
+	SubKegiatan      string          `json:"sub_kegiatan"`
+	SumberDana       string          `json:"sumber_dana"`
 	PaguDpa          float64         `json:"pagu"`
 	Confidence       int             `json:"confidence"`
 	OcrEngine        string          `json:"ocr_engine"`

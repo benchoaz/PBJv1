@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"pbj/internal/models"
@@ -81,6 +82,10 @@ func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) 
 		dpaAcc := models.DpaAccountSaved{
 			SatkerID:         satkerID,
 			TahunAnggaran:    tahun,
+			Program:          strings.TrimSpace(acc.Program),
+			Kegiatan:         strings.TrimSpace(acc.Kegiatan),
+			SubKegiatan:      strings.TrimSpace(acc.SubKegiatan),
+			SumberDana:       strings.TrimSpace(acc.SumberDana),
 			KodeRekening:     acc.KodeRekening,
 			UraianRekening:   acc.UraianRekening,
 			PaguDpa:          acc.PaguDpa,
@@ -94,10 +99,11 @@ func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) 
 			FileName:         req.FileName,
 		}
 
-		// Upsert: insert or update if kode_rekening already exists
+		// Upsert per (satker_id, tahun_anggaran, sub_kegiatan, kode_rekening)
 		result := h.DB.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "satker_id"}, {Name: "tahun_anggaran"}, {Name: "kode_rekening"}},
+			Columns:   []clause.Column{{Name: "satker_id"}, {Name: "tahun_anggaran"}, {Name: "sub_kegiatan"}, {Name: "kode_rekening"}},
 			DoUpdates: clause.AssignmentColumns([]string{
+				"program", "kegiatan", "sumber_dana",
 				"uraian_rekening", "pagu_dpa", "confidence", "ocr_engine", "pagu_method",
 				"is_verified", "is_valid", "validation_reason", "raw_text_block", "file_name", "updated_at",
 			}),
@@ -110,8 +116,8 @@ func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) 
 
 		// Ensure dpaAcc.ID is populated after OnConflict upsert
 		if dpaAcc.ID == 0 {
-			h.DB.Where("satker_id = ? AND tahun_anggaran = ? AND kode_rekening = ?",
-				satkerID, tahun, acc.KodeRekening).Select("id").First(&dpaAcc)
+			h.DB.Where("satker_id = ? AND tahun_anggaran = ? AND sub_kegiatan = ? AND kode_rekening = ?",
+				satkerID, tahun, strings.TrimSpace(acc.SubKegiatan), acc.KodeRekening).Select("id").First(&dpaAcc)
 		}
 
 		// Save items (delete old, insert new)

@@ -66,6 +66,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to auto-migrate models: %v", err)
 	}
+	// Replace legacy DPA unique index (satker_id, tahun_anggaran, kode_rekening) so identical rekening across different Sub Kegiatan do not overwrite each other
+	gormDB.Exec("DROP INDEX IF EXISTS idx_dpa_satker_kode")
+	gormDB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_dpa_satker_sub_kode ON dpa_account_saveds (satker_id, tahun_anggaran, sub_kegiatan, kode_rekening)")
 	// Normalize legacy GORM snake_case column n_ip -> nip on official_histories and remove duplicate baseline rows
 	gormDB.Exec(`
 		DO $$

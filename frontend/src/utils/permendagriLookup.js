@@ -54,8 +54,9 @@ export function formatSumberDana(sub, pkt = null) {
 export function buildPermendagriLookup(parsedPerm) {
   const byCode = {};
   const bySubCode = {};
+  const bySubAndCode = {};
   if (!parsedPerm || !Array.isArray(parsedPerm.program)) {
-    return { byCode, bySubCode };
+    return { byCode, bySubCode, bySubAndCode };
   }
 
   for (const prog of parsedPerm.program) {
@@ -78,30 +79,53 @@ export function buildPermendagriLookup(parsedPerm) {
           const code = String(rek?.kode || '').trim();
           if (!code) continue;
           const firstPaket = (rek?.paket || [])[0];
-          byCode[code] = {
+          const meta = {
             ...baseMeta,
             sumber_dana: formatSumberDana(sub, firstPaket),
           };
+          if (subCode) {
+            bySubAndCode[`${subCode}::${code}`] = meta;
+          }
+          if (!byCode[code]) {
+            byCode[code] = meta;
+          }
         }
       }
     }
   }
 
-  return { byCode, bySubCode };
+  return { byCode, bySubCode, bySubAndCode };
 }
 
 export function resolvePermendagriMeta(parsedPerm, dpaAccounts = [], selectedPack = null) {
-  const { byCode, bySubCode } = buildPermendagriLookup(parsedPerm);
+  const { byCode, bySubCode, bySubAndCode } = buildPermendagriLookup(parsedPerm);
+  const makRaw = String(selectedPack?.mak || '').trim();
+  const makSubMatch = makRaw.match(/^(\d\.\d{2}\.\d{2}\.\d\.\d{2}\.\d{4})/);
+  const targetSub = makSubMatch ? makSubMatch[1] : '';
+
+  for (const acc of dpaAccounts || []) {
+    const code = String(acc?.account || acc?.kode_rekening || '').trim();
+    const accSubMatch = String(acc?.sub_kegiatan || '').match(/^(\d\.\d{2}\.\d{2}\.\d\.\d{2}\.\d{4})/);
+    const subCode = accSubMatch ? accSubMatch[1] : targetSub;
+    if (code && subCode && bySubAndCode[`${subCode}::${code}`]) {
+      return bySubAndCode[`${subCode}::${code}`];
+    }
+  }
+  if (targetSub && bySubCode[targetSub]) {
+    return bySubCode[targetSub];
+  }
   for (const acc of dpaAccounts || []) {
     const code = String(acc?.account || acc?.kode_rekening || '').trim();
     if (code && byCode[code]) return byCode[code];
   }
   const linked = String(selectedPack?.linkedRekening || '').trim();
+  if (linked && targetSub && bySubAndCode[`${targetSub}::${linked}`]) {
+    return bySubAndCode[`${targetSub}::${linked}`];
+  }
   if (linked && byCode[linked]) return byCode[linked];
 
-  const mak = String(selectedPack?.mak || '').trim();
-  if (mak && byCode[mak]) return byCode[mak];
-  if (mak && bySubCode[mak]) return bySubCode[mak];
+  if (makRaw && byCode[makRaw]) return byCode[makRaw];
+  if (makRaw && bySubCode[makRaw]) return bySubCode[makRaw];
 
   return null;
 }

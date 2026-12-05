@@ -8,6 +8,37 @@ import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '
 import { confirmOpdMismatchOrThrow } from '../../utils/opdValidator';
 
 
+// ─── Utility: ekstrak kode Program / Kegiatan / Sub Kegiatan secara dinamis ──
+function parseHierarchyCodes(rawText) {
+  const txt = String(rawText || '').trim();
+  const subMatch = txt.match(/(\d\.\d{2}\.\d{2}\.\d\.\d{2}\.\d{4})/);
+  if (subMatch) {
+    const subCode = subMatch[1];
+    const parts = subCode.split('.');
+    return {
+      progCode: parts.slice(0, 3).join('.'),
+      kegCode: parts.slice(0, 5).join('.'),
+      subCode,
+    };
+  }
+  const kegMatch = txt.match(/(\d\.\d{2}\.\d{2}\.\d\.\d{2})/);
+  if (kegMatch) {
+    const kegCode = kegMatch[1];
+    const parts = kegCode.split('.');
+    return {
+      progCode: parts.slice(0, 3).join('.'),
+      kegCode,
+      subCode: '',
+    };
+  }
+  const progMatch = txt.match(/(\d\.\d{2}\.\d{2})/);
+  return {
+    progCode: progMatch ? progMatch[1] : '',
+    kegCode: '',
+    subCode: '',
+  };
+}
+
 // ─── Utility: skor kecocokan rekening Bank DPA terhadap paket SIRUP & acara ───
 function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible) {
   let score = 0;
@@ -15,6 +46,20 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
   if (!acc || !acc.account) return { score: 0, reasons: [], isRecommended: false };
 
   const packMak = String(selectedPack?.mak || '').trim();
+  const sirupCodes = parseHierarchyCodes(`${packMak} ${selectedPack?.sub_kegiatan || ''} ${selectedPack?.kegiatan || ''} ${selectedPack?.program || ''}`);
+  const accCodes = parseHierarchyCodes(`${acc.sub_kegiatan || ''} ${acc.kegiatan || ''} ${acc.program || ''}`);
+
+  if (sirupCodes.subCode && accCodes.subCode && sirupCodes.subCode === accCodes.subCode) {
+    score += 200;
+    reasons.push('Cocok Sub Kegiatan');
+  } else if (sirupCodes.kegCode && accCodes.kegCode && sirupCodes.kegCode === accCodes.kegCode) {
+    score += 100;
+    reasons.push('Cocok Kegiatan');
+  } else if (sirupCodes.progCode && accCodes.progCode && sirupCodes.progCode === accCodes.progCode) {
+    score += 50;
+    reasons.push('Cocok Program');
+  }
+
   if (packMak && packMak.includes('5.') && areAccountsCompatible(acc.account, packMak)) {
     score += 100;
     reasons.push('Cocok MAK');
@@ -37,20 +82,29 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
     'penyediaan', 'jasa', 'modal', 'giat', 'pada', 'atas', 'atau', 'serta',
     'dalam', 'dengan', 'yang', 'pengadaan', 'paket', 'tahun', 'anggaran', 'pelaksanaan'
   ]);
-  const sourceText = `${selectedPack?.packName || ''} ${namaAcara || ''} ${selectedPack?.spesifikasi || ''}`.toLowerCase();
+  const sourceText = `${selectedPack?.packName || ''} ${selectedPack?.kegiatan || ''} ${selectedPack?.sub_kegiatan || ''} ${namaAcara || ''} ${selectedPack?.spesifikasi || ''}`.toLowerCase();
   const keywords = Array.from(new Set(
     sourceText.split(/[\s/.,()_-]+/).filter(w => w.length > 2 && !stopWords.has(w))
   ));
 
   if (keywords.length > 0) {
     const accNameLower = (acc.name || '').toLowerCase();
+    const accKegLower = `${acc.sub_kegiatan || ''} ${acc.kegiatan || ''} ${acc.program || ''}`.toLowerCase();
     const itemNamesLower = (acc.items || []).map(it => (it.nama || it.name || '').toLowerCase()).join(' ');
     let uraianHits = 0;
     let itemHits = 0;
+    let kegHits = 0;
     keywords.forEach(kw => {
       if (accNameLower.includes(kw)) uraianHits++;
       else if (itemNamesLower.includes(kw)) itemHits++;
+      if (accKegLower.includes(kw)) kegHits++;
     });
+    if (kegHits >= 2) {
+      score += Math.min(60, kegHits * 20);
+      if (!reasons.includes('Cocok Sub Kegiatan') && !reasons.includes('Cocok Kegiatan')) {
+        reasons.push('Cocok Nama Kegiatan');
+      }
+    }
     if (uraianHits > 0 || itemHits > 0) {
       score += Math.min(75, uraianHits * 25) + Math.min(45, itemHits * 15);
       reasons.push('Cocok Uraian');
@@ -71,13 +125,13 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
 function getAutoSelectedBankCodes(accounts, selectedPack, namaAcara, areAccountsCompatible) {
   if (!Array.isArray(accounts) || accounts.length === 0) return new Set();
   const scored = accounts.map(acc => ({
-    account: acc.account,
+    key: acc.bankKey || acc.account,
     ...scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible),
   })).sort((a, b) => b.score - a.score);
 
-  const strong = scored.filter(s => s.isRecommended).map(s => s.account);
+  const strong = scored.filter(s => s.isRecommended).map(s => s.key);
   if (strong.length > 0) return new Set(strong);
-  if (scored[0] && scored[0].score >= 45) return new Set([scored[0].account]);
+  if (scored[0] && scored[0].score >= 45) return new Set([scored[0].key]);
   return new Set();
 }
 
@@ -259,8 +313,13 @@ export default function Step2UploadDPA() {
       if (data.success && Array.isArray(data.accounts)) {
         const mapped = data.accounts.map(acc => ({
           id: acc.id,
+          bankKey: `${acc.sub_kegiatan || ''}::${acc.kode_rekening}`,
           account: acc.kode_rekening,
           name: cleanUraian(acc.uraian_rekening),
+          program: acc.program || '',
+          kegiatan: acc.kegiatan || '',
+          sub_kegiatan: acc.sub_kegiatan || '',
+          sumber_dana: acc.sumber_dana || '',
           pagu: acc.pagu_dpa,
           confidence: acc.confidence,
           ocr_engine: acc.ocr_engine,
@@ -282,7 +341,7 @@ export default function Step2UploadDPA() {
         }));
         setBankDpaAccounts(mapped);
         if (openModal) {
-          const currentCodes = new Set((dpaAccounts || []).map(a => a.account));
+          const currentCodes = new Set((dpaAccounts || []).map(a => a.bankKey || `${a.sub_kegiatan || ''}::${a.account}`));
           const shouldAutoPick = currentCodes.size === 0 || (mapped.length > 3 && currentCodes.size >= mapped.length);
           const initialCodes = shouldAutoPick
             ? getAutoSelectedBankCodes(mapped, selectedPack, namaAcara, areAccountsCompatible)
@@ -309,8 +368,13 @@ export default function Step2UploadDPA() {
       const data = await res.json();
       if (data.success && data.accounts?.length > 0) {
         const mapped = data.accounts.map(acc => ({
+          bankKey: `${acc.sub_kegiatan || ''}::${acc.kode_rekening}`,
           account: acc.kode_rekening,
           name: cleanUraian(acc.uraian_rekening),
+          program: acc.program || '',
+          kegiatan: acc.kegiatan || '',
+          sub_kegiatan: acc.sub_kegiatan || '',
+          sumber_dana: acc.sumber_dana || '',
           pagu: acc.pagu_dpa,
           confidence: acc.confidence,
           ocr_engine: acc.ocr_engine,
@@ -331,7 +395,7 @@ export default function Step2UploadDPA() {
         }));
         const autoCodes = getAutoSelectedBankCodes(mapped, selectedPack, namaAcara, areAccountsCompatible);
         const targetAccounts = autoCodes.size > 0
-          ? mapped.filter(acc => autoCodes.has(acc.account))
+          ? mapped.filter(acc => autoCodes.has(acc.bankKey))
           : (mapped.length <= 3 ? mapped : []);
         if (targetAccounts.length === 0) return;
         setDpaAccounts(targetAccounts);
@@ -1930,7 +1994,12 @@ export default function Step2UploadDPA() {
                   .filter(acc => {
                     const q = bankDpaSearch.trim().toLowerCase();
                     if (!q) return true;
-                    return (acc.account || '').toLowerCase().includes(q) || (acc.name || '').toLowerCase().includes(q);
+                    return (
+                      (acc.account || '').toLowerCase().includes(q) ||
+                      (acc.name || '').toLowerCase().includes(q) ||
+                      (acc.sub_kegiatan || '').toLowerCase().includes(q) ||
+                      (acc.kegiatan || '').toLowerCase().includes(q)
+                    );
                   })
                   .map(acc => ({
                     acc,
@@ -1938,16 +2007,17 @@ export default function Step2UploadDPA() {
                   }))
                   .sort((a, b) => b.match.score - a.match.score || (a.acc.account || '').localeCompare(b.acc.account || ''))
                   .map(({ acc, match }, idx) => {
-                    const isChecked = bankDpaSelectedCodes.has(acc.account);
+                    const rowKey = acc.bankKey || acc.account;
+                    const isChecked = bankDpaSelectedCodes.has(rowKey);
                     const isTopMatch = match.isRecommended || (idx === 0 && match.score >= 45);
                     return (
                       <div
-                        key={acc.account}
+                        key={acc.id || rowKey}
                         onClick={() => {
                           setBankDpaSelectedCodes(prev => {
                             const next = new Set(prev);
-                            if (next.has(acc.account)) next.delete(acc.account);
-                            else next.add(acc.account);
+                            if (next.has(rowKey)) next.delete(rowKey);
+                            else next.add(rowKey);
                             return next;
                           });
                         }}
@@ -1971,7 +2041,10 @@ export default function Step2UploadDPA() {
                                 </span>
                               )}
                               {match.reasons.map(reason => {
-                                const isStrongReason = reason === 'Pagu Sama' || reason === 'Cocok Uraian' || reason === 'Cocok MAK';
+                                const isStrongReason = [
+                                  'Cocok Sub Kegiatan', 'Cocok Kegiatan', 'Cocok Program',
+                                  'Cocok Nama Kegiatan', 'Pagu Sama', 'Cocok Uraian', 'Cocok MAK'
+                                ].includes(reason);
                                 return (
                                   <span
                                     key={reason}
@@ -1987,6 +2060,20 @@ export default function Step2UploadDPA() {
                               })}
                             </div>
                             <div className="text-xs font-semibold text-slate-800 mt-0.5">{acc.name}</div>
+                            {(acc.sub_kegiatan || acc.sumber_dana) && (
+                              <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-slate-500">
+                                {acc.sub_kegiatan && (
+                                  <span className="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                                    Sub Giat: {acc.sub_kegiatan}
+                                  </span>
+                                )}
+                                {acc.sumber_dana && (
+                                  <span className="bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded">
+                                    {acc.sumber_dana}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {Array.isArray(acc.items) && acc.items.length > 0 ? (
                               <div className="mt-2 bg-white border border-slate-200 rounded-lg overflow-hidden shadow-2xs">
                                 <table className="w-full text-left border-collapse text-[11px]">
@@ -2112,10 +2199,15 @@ export default function Step2UploadDPA() {
                   type="button"
                   disabled={bankDpaSelectedCodes.size === 0}
                   onClick={() => {
-                    const picked = bankDpaAccounts.filter(a => bankDpaSelectedCodes.has(a.account));
+                    const picked = bankDpaAccounts.filter(a => bankDpaSelectedCodes.has(a.bankKey || a.account));
                     const nextAccounts = picked.map(p => ({
+                      bankKey: p.bankKey || p.account,
                       account: p.account,
                       name: p.name,
+                      program: p.program || '',
+                      kegiatan: p.kegiatan || '',
+                      sub_kegiatan: p.sub_kegiatan || '',
+                      sumber_dana: p.sumber_dana || '',
                       pagu: p.pagu,
                       confidence: p.confidence,
                       ocr_engine: p.ocr_engine,

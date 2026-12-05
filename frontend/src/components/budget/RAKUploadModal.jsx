@@ -3,6 +3,7 @@ import { X, UploadCloud, FileSpreadsheet, FileText, Loader2, AlertCircle } from 
 import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { useAuth } from '../../hooks/useAuth';
 import { confirmOpdMismatchOrThrow } from '../../utils/opdValidator';
+import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '../../utils/dpaFileHash';
 
 export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
   const { user } = useAuth();
@@ -25,6 +26,23 @@ export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
 
   const handleUpload = async () => {
     if (!file) return;
+    const targetSatker = satkerId || user?.idSatker || '67081';
+    const fileHash = await computeFileSha256(file);
+    if (fileHash) {
+      const hashes = await getUploadedDpaHashes(targetSatker, `rak_${activeYear}`);
+      const prevUpload = hashes[fileHash];
+      if (prevUpload) {
+        const skipReupload = confirm(
+          `File RAK ini identik dengan yang sudah pernah diunggah (${prevUpload.fileName || file.name}).\n\n` +
+          `Klik OK untuk membatalkan upload ulang (data sudah tersimpan di Master RAK).\n` +
+          `Klik Cancel jika tetap ingin memproses ulang file ini.`
+        );
+        if (skipReupload) {
+          onClose?.();
+          return;
+        }
+      }
+    }
     setIsParsing(true);
     setError(null);
 
@@ -184,6 +202,9 @@ export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
       
       const responseData = await apiRes.json();
       if (responseData.success) {
+        if (fileHash) {
+          await recordUploadedDpaHash(targetSatker, `rak_${activeYear}`, fileHash, file.name);
+        }
         if (onSuccess) onSuccess(parsedData);
       } else {
         throw new Error(responseData.message || 'Gagal menyimpan ke database');

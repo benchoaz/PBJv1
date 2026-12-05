@@ -4,6 +4,7 @@ import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '
 import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { useAuth } from '../../hooks/useAuth';
 import { extractPermendagriOpds, confirmOpdMismatchOrThrow } from '../../utils/opdValidator';
+import { formatSumberDana } from '../../utils/permendagriLookup';
 
 function mergePermendagriDpa(existing, incoming) {
   if (!existing || !Array.isArray(existing.program) || existing.program.length === 0) {
@@ -192,17 +193,23 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
         throw new Error(`Gagal menyimpan struktur DPA (${settingRes.status})`);
       }
 
-      // Flatten hanya kode rekening 6-segmen (5.x.xx.xx.xxx.xxxxx) ke tabel dpa_accounts
+      // Flatten kode rekening 6-segmen (5.x.xx.xx.xxx.xxxxx) per Sub Kegiatan ke tabel dpa_accounts
       const sixSegRegex = /^5\.[12]\.\d{2}\.\d{2}\.\d{3}\.\d{5}$/;
       const accMap = new Map();
       for (const prog of parsed.program || []) {
+        const progLabel = `${prog.kode || ''} - ${prog.nama || ''}`.replace(/^\s*-\s*|\s*-\s*$/g, '').trim();
         for (const keg of prog.kegiatan || []) {
+          const kegLabel = `${keg.kode || ''} - ${keg.nama || ''}`.replace(/^\s*-\s*|\s*-\s*$/g, '').trim();
           for (const sub of keg.sub_kegiatan || []) {
+            const subCode = String(sub.kode || '').trim();
+            const subLabel = `${subCode} - ${sub.nama || ''}`.replace(/^\s*-\s*|\s*-\s*$/g, '').trim();
             for (const rek of sub.rekening || []) {
               const code = String(rek.kode || '').trim();
               if (!sixSegRegex.test(code)) continue;
               const items = [];
+              let sumberDana = formatSumberDana(sub);
               for (const pkt of rek.paket || []) {
+                if (!sumberDana && pkt?.sumber_dana) sumberDana = formatSumberDana(sub, pkt);
                 for (const komp of pkt.komponen || []) {
                   for (const r of komp.rincian || []) {
                     const qtyMatch = String(r.koefisien_teks || '').match(/[\d.,]+/);
@@ -226,14 +233,19 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
                 }
               }
               const paguVal = Number(rek.jumlah) || 0;
-              if (accMap.has(code)) {
-                const existing = accMap.get(code);
+              const mapKey = `${subCode}::${code}`;
+              if (accMap.has(mapKey)) {
+                const existing = accMap.get(mapKey);
                 existing.pagu += paguVal;
                 existing.items.push(...items);
               } else {
-                accMap.set(code, {
+                accMap.set(mapKey, {
                   account: code,
                   name: rek.uraian || '-',
+                  program: progLabel,
+                  kegiatan: kegLabel,
+                  sub_kegiatan: subLabel,
+                  sumber_dana: sumberDana,
                   pagu: paguVal,
                   confidence: 100,
                   ocr_engine: headers['X-AI-Provider'] || 'ai',
