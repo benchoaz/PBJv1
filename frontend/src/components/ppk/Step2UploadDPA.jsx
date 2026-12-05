@@ -80,31 +80,47 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
   const stopWords = new Set([
     'belanja', 'dan', 'untuk', 'kegiatan', 'bahan', 'alat', 'kantor', 'sub',
     'penyediaan', 'jasa', 'modal', 'giat', 'pada', 'atas', 'atau', 'serta',
-    'dalam', 'dengan', 'yang', 'pengadaan', 'paket', 'tahun', 'anggaran', 'pelaksanaan'
+    'dalam', 'dengan', 'yang', 'pengadaan', 'paket', 'tahun', 'anggaran', 'pelaksanaan',
+    'urusan', 'pemerintahan', 'terkait', 'pelayanan', 'program', 'daerah', 'kabupaten',
+    'kota', 'kecamatan', 'desa', 'bidang', 'umum', 'perangkat', 'penunjang', 'silpa'
   ]);
   const sourceText = `${selectedPack?.packName || ''} ${selectedPack?.kegiatan || ''} ${selectedPack?.sub_kegiatan || ''} ${namaAcara || ''} ${selectedPack?.spesifikasi || ''}`.toLowerCase();
   const keywords = Array.from(new Set(
     sourceText.split(/[\s/.,()_-]+/).filter(w => w.length > 2 && !stopWords.has(w))
   ));
 
-  if (keywords.length > 0) {
-    const accNameLower = (acc.name || '').toLowerCase();
-    const accKegLower = `${acc.sub_kegiatan || ''} ${acc.kegiatan || ''} ${acc.program || ''}`.toLowerCase();
-    const itemNamesLower = (acc.items || []).map(it => (it.nama || it.name || '').toLowerCase()).join(' ');
-    let uraianHits = 0;
-    let itemHits = 0;
-    let kegHits = 0;
-    keywords.forEach(kw => {
-      if (accNameLower.includes(kw)) uraianHits++;
-      else if (itemNamesLower.includes(kw)) itemHits++;
-      if (accKegLower.includes(kw)) kegHits++;
-    });
-    if (kegHits >= 2) {
-      score += Math.min(60, kegHits * 20);
+  // Extract explicit "pada sub giat <nama>" from SiRUP packName if present
+  const subGiatPhraseMatch = (selectedPack?.packName || '').match(/(?:pada\s+sub\s*(?:giat|kegiatan)|sub\s*(?:giat|kegiatan))\s+(.+?)(?:\(|$)/i);
+  const sirupSubNameTokens = Array.from(new Set(
+    (subGiatPhraseMatch ? subGiatPhraseMatch[1] : `${selectedPack?.sub_kegiatan || ''} ${selectedPack?.kegiatan || ''}`)
+      .toLowerCase()
+      .split(/[\s/.,()_-]+/)
+      .filter(w => w.length > 2 && !stopWords.has(w))
+  ));
+
+  let subNameMatched = false;
+  if (sirupSubNameTokens.length > 0 && acc.sub_kegiatan) {
+    const accSubLower = acc.sub_kegiatan.toLowerCase();
+    const subHits = sirupSubNameTokens.filter(t => accSubLower.includes(t)).length;
+    const minRequired = Math.min(sirupSubNameTokens.length, Math.max(2, Math.ceil(sirupSubNameTokens.length * 0.6)));
+    if (subHits >= minRequired) {
+      subNameMatched = true;
+      score += 120;
       if (!reasons.includes('Cocok Sub Kegiatan') && !reasons.includes('Cocok Kegiatan')) {
         reasons.push('Cocok Nama Kegiatan');
       }
     }
+  }
+
+  if (keywords.length > 0) {
+    const accNameLower = (acc.name || '').toLowerCase();
+    const itemNamesLower = (acc.items || []).map(it => (it.nama || it.name || '').toLowerCase()).join(' ');
+    let uraianHits = 0;
+    let itemHits = 0;
+    keywords.forEach(kw => {
+      if (accNameLower.includes(kw)) uraianHits++;
+      else if (itemNamesLower.includes(kw)) itemHits++;
+    });
     if (uraianHits > 0 || itemHits > 0) {
       score += Math.min(75, uraianHits * 25) + Math.min(45, itemHits * 15);
       reasons.push('Cocok Uraian');
@@ -115,10 +131,20 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
     score += 10;
   }
 
+  const hasCocokMak = reasons.includes('Cocok MAK') || reasons.includes('Cocok Sub Kegiatan');
+  const hasPaguSama = reasons.includes('Pagu Sama');
+  // Strict Sub Kegiatan check: if SiRUP has a Sub Kegiatan code, it MUST match acc's Sub Kegiatan code;
+  // otherwise, it MUST match the Sub Kegiatan name phrase.
+  const hasStrictSubGiat = sirupCodes.subCode
+    ? (accCodes.subCode === sirupCodes.subCode)
+    : (reasons.includes('Cocok Sub Kegiatan') || subNameMatched);
+  const hasCocokUraian = reasons.includes('Cocok Uraian');
+  const isStrictRecommended = hasCocokMak && hasPaguSama && hasStrictSubGiat && hasCocokUraian;
+
   return {
     score,
     reasons,
-    isRecommended: score >= 70,
+    isRecommended: isStrictRecommended,
   };
 }
 
@@ -130,9 +156,7 @@ function getAutoSelectedBankCodes(accounts, selectedPack, namaAcara, areAccounts
   })).sort((a, b) => b.score - a.score);
 
   const strong = scored.filter(s => s.isRecommended).map(s => s.key);
-  if (strong.length > 0) return new Set(strong);
-  if (scored[0] && scored[0].score >= 45) return new Set([scored[0].key]);
-  return new Set();
+  return new Set(strong);
 }
 
 // ─── Utility: fuzzy match rekening DPA ke paket SIRUP ────────────────────────
@@ -227,6 +251,7 @@ export default function Step2UploadDPA() {
   const [isSavingDpa, setIsSavingDpa] = useState(false);
   const [dpaSavedOk, setDpaSavedOk] = useState(false);
   const [bankDpaAccounts, setBankDpaAccounts] = useState([]);
+  const [showNonRecommendedBankDpa, setShowNonRecommendedBankDpa] = useState(false);
   const [showBankDpaModal, setShowBankDpaModal] = useState(false);
   const [bankDpaSearch, setBankDpaSearch] = useState('');
   const [bankDpaSelectedCodes, setBankDpaSelectedCodes] = useState(new Set());
@@ -1982,6 +2007,15 @@ export default function Step2UploadDPA() {
                   MAK SIRUP: {selectedPack.mak}
                 </span>
               )}
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer select-none shrink-0 hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={showNonRecommendedBankDpa}
+                  onChange={(e) => setShowNonRecommendedBankDpa(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Tampilkan Non-Rekomendasi</span>
+              </label>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
@@ -1989,8 +2023,8 @@ export default function Step2UploadDPA() {
                 <div className="text-center py-10 text-xs text-slate-400">
                   Belum ada rekening DPA tersimpan di Bank DPA Satker untuk tahun ini. Silakan upload DPA parsial terlebih dahulu.
                 </div>
-              ) : (
-                bankDpaAccounts
+              ) : (() => {
+                const scoredAll = bankDpaAccounts
                   .filter(acc => {
                     const q = bankDpaSearch.trim().toLowerCase();
                     if (!q) return true;
@@ -2005,11 +2039,32 @@ export default function Step2UploadDPA() {
                     acc,
                     match: scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible),
                   }))
-                  .sort((a, b) => b.match.score - a.match.score || (a.acc.account || '').localeCompare(b.acc.account || ''))
-                  .map(({ acc, match }, idx) => {
+                  .sort((a, b) => b.match.score - a.match.score || (a.acc.account || '').localeCompare(b.acc.account || ''));
+
+                const recommendedCount = scoredAll.filter(x => x.match.isRecommended).length;
+                const visibleList = showNonRecommendedBankDpa
+                  ? scoredAll
+                  : scoredAll.filter(x => x.match.isRecommended);
+
+                return (
+                  <>
+                    {recommendedCount === 0 && (
+                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 space-y-1">
+                        <div className="font-bold flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            Belum ada rekening yang direkomendasikan untuk No. SIRUP {selectedPack?.noSirup ? `#${selectedPack.noSirup}` : 'paket ini'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-amber-800 leading-relaxed">
+                          Kemungkinan dokumen DPA untuk Sub Kegiatan terkait belum diunggah ke Bank DPA Satker. Silakan unggah PDF DPA Sub Kegiatan tersebut terlebih dahulu, atau centang <strong>Tampilkan Non-Rekomendasi</strong> di atas jika ingin memilih rekening secara manual.
+                        </p>
+                      </div>
+                    )}
+                    {visibleList.map(({ acc, match }) => {
                     const rowKey = acc.bankKey || acc.account;
                     const isChecked = bankDpaSelectedCodes.has(rowKey);
-                    const isTopMatch = match.isRecommended || (idx === 0 && match.score >= 45);
+                    const isTopMatch = match.isRecommended;
                     return (
                       <div
                         key={acc.id || rowKey}
@@ -2179,8 +2234,10 @@ export default function Step2UploadDPA() {
                         </div>
                       </div>
                     );
-                  })
-              )}
+                  })}
+                  </>
+                );
+              })()}
             </div>
 
             <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between">
