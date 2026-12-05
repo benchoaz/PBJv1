@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { X, UploadCloud, FileSpreadsheet, FileText, Loader2, AlertCircle } from 'lucide-react';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 
 export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
+  const { activeYear } = useFiscalYear();
   const [file, setFile] = useState(null);
   const [isParsing, setIsParsing] = useState(false);
   const [error, setError] = useState(null);
@@ -138,7 +140,7 @@ export default function RAKUploadModal({ onClose, onSuccess, satkerId }) {
 
       const payload = {
         satker_id: satkerId,
-        tahun_anggaran: new Date().getFullYear(),
+        tahun_anggaran: activeYear,
         nama_skpd: parsedDataRaw.nama_skpd || "Instansi",
         nilai_anggaran: parsedDataRaw.nilai_anggaran || 0,
         file_name: file.name,

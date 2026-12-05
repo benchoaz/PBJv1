@@ -1,12 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { UploadCloud, FileSpreadsheet, FileText, AlertCircle, CheckCircle2, Loader2, Info, CheckCircle, Search, Trash2 } from 'lucide-react';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
+import { UploadCloud, FileSpreadsheet, FileText, AlertCircle, CheckCircle2, Loader2, Info, CheckCircle, Search, Trash2, Printer } from 'lucide-react';
+import { exportDpaToExcel, exportDpaToPdf } from '../../utils/dpaExport';
+import { buildPermendagriLookup, computePermendagriTotals } from '../../utils/permendagriLookup';
 import RAKUploadModal from './RAKUploadModal';
 import DpaMasterUploadModal from './DpaMasterUploadModal';
 import PermendagriDpaTree from './PermendagriDpaTree';
 
 export default function RAKDashboard() {
   const { user } = useAuth();
+  const { activeYear, isAuditLocked } = useFiscalYear();
   const [activeRka, setActiveRka] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [dpaAccounts, setDpaAccounts] = useState([]);
@@ -18,12 +22,20 @@ export default function RAKDashboard() {
   const [isLoading, setIsLoading] = useState(true);
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1); // 1-12
 
+  const permLookup = useMemo(() => buildPermendagriLookup(permendagriDpa), [permendagriDpa]);
+  const permTotals = useMemo(() => computePermendagriTotals(permendagriDpa), [permendagriDpa]);
+  const hasPermDpa = Boolean(permendagriDpa && Array.isArray(permendagriDpa.program) && permendagriDpa.program.length > 0);
+  const displayedDpaTotal = hasPermDpa
+    ? permTotals.totalPagu
+    : dpaAccounts.reduce((s, a) => s + (Number(a.pagu_dpa) || 0), 0);
+  const displayedDpaRekCount = hasPermDpa ? permTotals.totalRekening : dpaAccounts.length;
+
   const idSatker = user?.idSatker || '67081';
 
   const fetchRAK = async () => {
     setIsLoading(true);
     try {
-      const year = new Date().getFullYear();
+      const year = activeYear;
       const [rakRes, dpaRes, permRes] = await Promise.all([
         fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${year}`),
         fetch(`/api/dpa/accounts?satker_id=${idSatker}&tahun=${year}`),
@@ -67,7 +79,7 @@ export default function RAKDashboard() {
     if (user) {
       fetchRAK();
     }
-  }, [user]);
+  }, [user, activeYear]);
 
   const filteredDpa = dpaAccounts.filter(acc =>
     !dpaSearch ||
@@ -87,16 +99,18 @@ export default function RAKDashboard() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            disabled={isAuditLocked}
             onClick={() => setShowDpaModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
           >
             <FileText className="w-4 h-4" />
             Upload DPA (Parsial / Induk PDF)
           </button>
           <button
             type="button"
+            disabled={isAuditLocked}
             onClick={() => setShowRakModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 border border-slate-200 text-xs font-bold shadow-sm transition-all cursor-pointer"
           >
             <UploadCloud className="w-4 h-4 text-indigo-600" />
             Upload Master RAK (PDF/Excel)
@@ -122,7 +136,7 @@ export default function RAKDashboard() {
             activeTab === 'dpa' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
           }`}
         >
-          Master DPA Induk ({dpaAccounts.length} Rekening)
+          Master DPA Induk ({displayedDpaRekCount} Rekening)
         </button>
       </div>
 
@@ -134,21 +148,67 @@ export default function RAKDashboard() {
                 {permendagriDpa ? 'Struktur DPA-SKPD (Permendagri 77/2020)' : 'Daftar Rekening DPA Induk (1 Tahun Anggaran)'}
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Total Pagu DPA: <b className="text-indigo-700">Rp {dpaAccounts.reduce((s, a) => s + (Number(a.pagu_dpa) || 0), 0).toLocaleString('id-ID')}</b>
-                {permendagriDpa?.total_formulir_sub_kegiatan ? (
-                  <span className="ml-2 text-slate-400">• {permendagriDpa.total_formulir_sub_kegiatan} Sub Kegiatan</span>
+                Total Pagu DPA: <b className="text-indigo-700">Rp {displayedDpaTotal.toLocaleString('id-ID')}</b>
+                {(hasPermDpa ? permTotals.totalSubKegiatan : permendagriDpa?.total_formulir_sub_kegiatan) ? (
+                  <span className="ml-2 text-slate-400">• {hasPermDpa ? permTotals.totalSubKegiatan : permendagriDpa.total_formulir_sub_kegiatan} Sub Kegiatan</span>
                 ) : null}
               </p>
             </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={dpaSearch}
-                onChange={(e) => setDpaSearch(e.target.value)}
-                placeholder="Cari kode atau uraian..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-white"
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+              {(permendagriDpa || dpaAccounts.length > 0) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await exportDpaToPdf({
+                          permendagriDpa,
+                          dpaAccounts,
+                          satkerName: user?.department || idSatker,
+                          tahun: activeYear,
+                        });
+                      } catch (err) {
+                        alert(err.message || 'Gagal mencetak PDF DPA');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors cursor-pointer"
+                    title="Cetak / Unduh Master DPA dalam format PDF"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Cetak PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        exportDpaToExcel({
+                          permendagriDpa,
+                          dpaAccounts,
+                          satkerName: user?.department || idSatker,
+                          tahun: activeYear,
+                        });
+                      } catch (err) {
+                        alert(err.message || 'Gagal mengekspor Excel DPA');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                    title="Unduh Master DPA dalam format Excel (.xlsx)"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Export Excel</span>
+                  </button>
+                </>
+              )}
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={dpaSearch}
+                  onChange={(e) => setDpaSearch(e.target.value)}
+                  placeholder="Cari kode atau uraian..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-white"
+                />
+              </div>
             </div>
           </div>
           {permendagriDpa ? (
@@ -297,29 +357,44 @@ export default function RAKDashboard() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {accounts.reduce((rows, acc, idx, arr) => {
-                    if (idx === 0 || acc.sub_kegiatan !== arr[idx - 1].sub_kegiatan || acc.program !== arr[idx - 1].program) {
-                      
+                    if (
+                      idx === 0 ||
+                      acc.sub_kegiatan !== arr[idx - 1].sub_kegiatan ||
+                      acc.kegiatan !== arr[idx - 1].kegiatan ||
+                      acc.program !== arr[idx - 1].program
+                    ) {
                       let displaySubKeg = acc.sub_kegiatan || '';
                       let sumberDana = '';
                       if (displaySubKeg.includes('Sumber Pendanaan')) {
                         const parts = displaySubKeg.split('Sumber Pendanaan');
                         displaySubKeg = parts[0].trim();
-                        sumberDana = 'Sumber Pendanaan ' + parts[1].trim();
+                        sumberDana = parts[1].replace(/^[:\s]+/, '').trim();
                       }
+
+                      const subCodeMatch = displaySubKeg.match(/^(\d\.\d{2}\.\d{2}\.\d\.\d{2}\.\d{4})/);
+                      const permMeta =
+                        (subCodeMatch && permLookup.bySubCode[subCodeMatch[1]]) ||
+                        permLookup.byCode[acc.kode_rekening] ||
+                        null;
+
+                      const resolvedProgram = acc.program || (permMeta ? `${permMeta.nomor_program} - ${permMeta.program}`.trim() : '');
+                      const resolvedKegiatan = acc.kegiatan || (permMeta ? `${permMeta.nomor_kegiatan} - ${permMeta.kegiatan}`.trim() : '');
+                      const resolvedSubKeg = displaySubKeg || (permMeta ? `${permMeta.nomor_sub_kegiatan} - ${permMeta.sub_kegiatan}`.trim() : '');
+                      const resolvedSumberDana = sumberDana || permMeta?.sumber_dana || '';
 
                       rows.push(
                         <tr key={`header-${idx}`} className="bg-slate-100/80 border-y border-slate-200">
                           <td colSpan="6" className="px-4 py-3 sticky left-0 space-y-1.5">
-                            {(acc.program || acc.kegiatan) && (
+                            {(resolvedProgram || resolvedKegiatan) && (
                               <div className="flex flex-wrap items-center gap-2 mb-1">
-                                {acc.program && <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-bold rounded shadow-sm">Program: {acc.program}</span>}
-                                {acc.kegiatan && <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded shadow-sm">Kegiatan: {acc.kegiatan}</span>}
+                                {resolvedProgram && <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-bold rounded shadow-sm">Program: {resolvedProgram}</span>}
+                                {resolvedKegiatan && <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded shadow-sm">Kegiatan: {resolvedKegiatan}</span>}
                               </div>
                             )}
                             <div className="flex flex-wrap items-center gap-2">
-                              {displaySubKeg && <span className="px-2 py-1 bg-sky-100 text-sky-700 text-[11px] font-extrabold rounded-md shadow-sm border border-sky-200">{displaySubKeg}</span>}
-                              {sumberDana && <span className="px-2 py-1 bg-amber-100 text-amber-700 text-[10px] font-bold rounded-md shadow-sm border border-amber-200 flex items-center gap-1">💰 {sumberDana}</span>}
-                              {(!acc.program && !acc.kegiatan && !displaySubKeg) && <span className="text-slate-500 text-[11px] italic">Sub Kegiatan Tidak Terdeteksi</span>}
+                              {resolvedSubKeg && <span className="px-2 py-1 bg-sky-100 text-sky-700 text-[11px] font-extrabold rounded-md shadow-sm border border-sky-200">Sub Kegiatan: {resolvedSubKeg}</span>}
+                              {resolvedSumberDana && <span className="px-2 py-1 bg-amber-100 text-amber-800 text-[10px] font-bold rounded-md shadow-sm border border-amber-200 flex items-center gap-1">Sumber Dana: {resolvedSumberDana}</span>}
+                              {(!resolvedProgram && !resolvedKegiatan && !resolvedSubKeg) && <span className="text-slate-500 text-[11px] italic">Sub Kegiatan Tidak Terdeteksi</span>}
                             </div>
                           </td>
                         </tr>

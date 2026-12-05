@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { Routes, Route, useLocation } from 'react-router-dom'
 import { AuthProvider } from './hooks/useAuth'
+import { FiscalYearProvider, useFiscalYear } from './hooks/useFiscalYear'
 import Header from './components/Header'
 import ProjectList from './components/ProjectList'
 import ProjectDetail from './components/ProjectDetail'
@@ -38,6 +39,22 @@ function App() {
 
   return (
     <AuthProvider>
+      <FiscalYearProvider>
+        <AppShell
+          isLoginPage={isLoginPage}
+          sidebarOpen={sidebarOpen}
+          setSidebarOpen={setSidebarOpen}
+          closeSidebar={closeSidebar}
+        />
+      </FiscalYearProvider>
+    </AuthProvider>
+  )
+}
+
+function AppShell({ isLoginPage, sidebarOpen, setSidebarOpen, closeSidebar }) {
+  const { activeYear, isAuditLocked } = useFiscalYear();
+
+  return (
       <div className={`min-h-screen flex bg-slate-50 relative`}>
         {!isLoginPage && (
           <>
@@ -79,6 +96,14 @@ function App() {
             ? 'p-0 h-screen overflow-hidden'
             : 'pt-14 lg:pt-0 p-4 sm:p-6 lg:p-8 xl:p-10 overflow-y-auto min-h-screen'
         }`}>
+          {!isLoginPage && isAuditLocked && (
+            <div className="mb-4 rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-900 print:hidden">
+              <div>
+                <span className="font-bold uppercase tracking-wide">Mode Audit / Arsip TA {activeYear} (Read-Only):</span>{' '}
+                Data tahun {activeYear} dikunci untuk pemeriksaan audit. Anda dapat melihat dan mencetak dokumen, namun perubahan dinonaktifkan.
+              </div>
+            </div>
+          )}
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/proxy-tester" element={<ProxyTester />} />
@@ -95,7 +120,6 @@ function App() {
           </Routes>
         </main>
       </div>
-    </AuthProvider>
   )
 }
 

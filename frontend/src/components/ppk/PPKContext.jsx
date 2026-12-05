@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { getDefaultWaktuForPackage } from '../../config/procurementTimeConfig';
 import { resolvePermendagriMeta } from '../../utils/permendagriLookup';
 
@@ -11,6 +12,7 @@ export function usePPK() {
 
 export function PPKProvider({ children }) {
   const { user: currentUser } = useAuth();
+  const { activeYear } = useFiscalYear();
   
   // -- State declarations from ProcurementPreparation --
   const buildDefaultDocSettings = (u, activeDeptName) => {
@@ -29,7 +31,7 @@ export function PPKProvider({ children }) {
       fontFamily: 'Arial',
       fontSize: '12pt',
       lineHeight: '1.15',
-      formatNomorSurat: `027/{nomor}/PBJ/${new Date().getFullYear()}`,
+      formatNomorSurat: `027/{nomor}/PBJ/${activeYear}`,
       customLogo: null
     };
   };
@@ -316,7 +318,7 @@ export function PPKProvider({ children }) {
   const permendagriCacheRef = useRef({});
   useEffect(() => {
     const targetSatker = satkerId || currentUser?.idSatker || '67081';
-    const year = new Date().getFullYear();
+    const year = activeYear;
     const cacheKey = `${targetSatker}_${year}`;
     const needsFill =
       !packageMetadata?.nomor_program ||
@@ -613,7 +615,7 @@ export function PPKProvider({ children }) {
         // 💡 AUTOMATIC SATKER DPA GROUND TRUTH FALLBACK FROM POSTGRESQL DB:
         // Jika project ini belum memiliki dpaRincian tersimpan di JSON-nya, langsung ambil DPA Ground Truth milik Satker dari DB Sentral!
         const targetSatker = parsed.idSatker || project.id_satker || satkerId || '67081';
-        const targetTahun = new Date().getFullYear();
+        const targetTahun = project.tahun_anggaran || activeYear;
         fetch(`/api/dpa/accounts/get?satker_id=${targetSatker}&tahun=${targetTahun}`)
           .then(res => res.ok ? res.json() : null)
           .then(data => {
@@ -889,6 +891,11 @@ export function PPKProvider({ children }) {
         name: namaUtamaDpp,
         budget: totalPagu,
         status: status || 'Draft',
+        tahun_anggaran: Number(packageMetadata?.tahun_anggaran) || activeYear,
+        ppk_name: docSettings?.namaPpk || currentUser?.name || '',
+        ppk_nip: docSettings?.nipPpk || currentUser?.nip || '',
+        pp_name: docSettings?.namaPp || '',
+        pp_nip: docSettings?.nipPp || '',
         description: JSON.stringify({
           selectedPack,
           namaAcara: namaAcara?.trim() || '',

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, UploadCloud, FileText, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '../../utils/dpaFileHash';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 
 function mergePermendagriDpa(existing, incoming) {
   if (!existing || !Array.isArray(existing.program) || existing.program.length === 0) {
@@ -57,6 +58,7 @@ function mergePermendagriDpa(existing, incoming) {
 }
 
 export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
+  const { activeYear, refreshFiscalYears } = useFiscalYear();
   const [file, setFile] = useState(null);
   const [isParsing, setIsParsing] = useState(false);
   const [error, setError] = useState(null);
@@ -74,7 +76,7 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
 
   const handleUpload = async () => {
     if (!file) return;
-    const year = new Date().getFullYear();
+    const year = activeYear;
     const targetSatker = satkerId || '67081';
     const fileHash = await computeFileSha256(file);
     if (fileHash) {

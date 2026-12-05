@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { usePPK } from './PPKContext';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { 
   Settings, Printer, Download, ClipboardList, Wand2, ShieldCheck, AlertTriangle, Loader2,
   Car, Building2, Wrench, Plus, Trash2, RotateCcw, PlusCircle, CheckCircle2, FileSpreadsheet, Info, Clock, Archive
@@ -178,6 +179,7 @@ const getTteBadge = (name, nip) => {
 };
 
 export default function Step4TemplateSurat() {
+  const { activeYear } = useFiscalYear();
   const { 
     selectedPack, currentUser,
     docSettings, setDocSettings,
@@ -230,7 +232,8 @@ export default function Step4TemplateSurat() {
   // Ambil daftar nomor surat dari seluruh paket yang sudah tersimpan untuk deteksi duplikasi & saran nomor urut berikutnya
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/projects')
+    const targetSeqYear = String(packageMetadata.tahun_anggaran || activeYear);
+    fetch(`/api/projects?tahun=${encodeURIComponent(targetSeqYear)}`)
       .then((res) => (res.ok ? res.json() : []))
       .then((rows) => {
         if (cancelled || !Array.isArray(rows)) return;
@@ -271,7 +274,7 @@ export default function Step4TemplateSurat() {
     return () => {
       cancelled = true;
     };
-  }, [currentProjectId, satkerId]);
+  }, [currentProjectId, satkerId, activeYear, packageMetadata.tahun_anggaran]);
 
   const currentSeqStr = useMemo(() => {
     const m = (packageMetadata.nomor_dpp || '').match(/^[^/]+\/([^/]+)\//);
@@ -933,7 +936,7 @@ export default function Step4TemplateSurat() {
                             const fmtSatker = fmtParts.find((p, idx) => idx >= 2 && p && !p.includes('{') && !/^\d{4}$/.test(p));
                             const prefix = docSettings?.kodeKlasifikasi || ((fmtParts[0] && !fmtParts[0].includes('{')) ? fmtParts[0] : '') || ((parts.length >= 5 && parts[0]) ? parts[0] : '000.3.1');
                             const satkerCode = (docSettings?.kodeSatker || '').trim() || fmtSatker || ((parts.length >= 5 && parts[3]) ? parts[3] : deptUpper);
-                            const tahun = String(packageMetadata.tahun_anggaran || ((parts.length >= 5 && parts[4]) ? parts[4] : new Date().getFullYear()));
+                            const tahun = String(packageMetadata.tahun_anggaran || ((parts.length >= 5 && parts[4]) ? parts[4] : activeYear));
                             setPackageMetadata(prev => ({
                               ...prev,
                               nomor_dpp: `${prefix}/${seq}/DPP/${satkerCode}/${tahun}`,
@@ -2460,8 +2463,8 @@ export default function Step4TemplateSurat() {
  '{{alamat_satker}}': docSettingsFallback ? docSettingsFallback.alamatLengkap : defaultAlamat,
  '{{nama_pekerjaan}}': (selectedPack.packName || '').replace(/\n/g, ' '),
  '{{nilai_pagu}}': `Rp ${(selectedPack.pagu || 0).toLocaleString()} (${terbilang(selectedPack.pagu || 0)} Rupiah)`,
- '{{sumber_dana}}': `${packageMetadata.sumber_dana || selectedPack.sumberDana || 'APBD'} Tahun Anggaran ${new Date().getFullYear()}`,
- '{{tahun_anggaran}}': `${new Date().getFullYear()}`,
+ '{{sumber_dana}}': `${packageMetadata.sumber_dana || selectedPack.sumberDana || 'APBD'} Tahun Anggaran ${packageMetadata.tahun_anggaran || activeYear}`,
+ '{{tahun_anggaran}}': `${packageMetadata.tahun_anggaran || activeYear}`,
  '{{nama_ppk}}': ppkUser?.name || currentUser?.name || 'Handik Hariyanto, S.Kom., M.Si',
  '{{nip_ppk}}': ppkUser?.nip || currentUser?.nip || '197909102002121004',
  '{{nomor_surat}}': nomorBase.replace('{nomor}', '045.2'),
@@ -2602,8 +2605,8 @@ export default function Step4TemplateSurat() {
  '{{alamat_satker}}': docSettingsFallback ? docSettingsFallback.alamatLengkap : defaultAlamat,
  '{{nama_pekerjaan}}': (selectedPack.packName || '').replace(/\n/g, ' '),
  '{{nilai_pagu}}': `Rp ${(selectedPack.pagu || 0).toLocaleString()} (${terbilang(selectedPack.pagu || 0)} Rupiah)`,
- '{{sumber_dana}}': `${packageMetadata.sumber_dana || selectedPack.sumberDana || 'APBD'} Tahun Anggaran ${new Date().getFullYear()}`,
- '{{tahun_anggaran}}': `${new Date().getFullYear()}`,
+ '{{sumber_dana}}': `${packageMetadata.sumber_dana || selectedPack.sumberDana || 'APBD'} Tahun Anggaran ${packageMetadata.tahun_anggaran || activeYear}`,
+ '{{tahun_anggaran}}': `${packageMetadata.tahun_anggaran || activeYear}`,
  '{{nama_ppk}}': ppkUser?.name || currentUser?.name || 'Handik Hariyanto, S.Kom., M.Si',
  '{{nip_ppk}}': ppkUser?.nip || currentUser?.nip || '197909102002121004',
  '{{nomor_surat}}': nomorBase.replace('{nomor}', '045.2'),

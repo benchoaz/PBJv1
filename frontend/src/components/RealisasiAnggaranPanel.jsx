@@ -1,13 +1,41 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { useFiscalYear } from '../hooks/useFiscalYear';
 
 export default function RealisasiAnggaranPanel() {
   const { user } = useAuth();
+  const { activeYear } = useFiscalYear();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [methodFilter, setMethodFilter] = useState('Semua');
+  const [ppkFilter, setPpkFilter] = useState('');
+  const [ppkOptions, setPpkOptions] = useState([]);
+
+  useEffect(() => {
+    const satker = user?.role === 'Admin' ? '' : (user?.idSatker || '');
+    const qs = new URLSearchParams();
+    if (satker) qs.set('satker_id', satker);
+    if (activeYear) qs.set('tahun', String(activeYear));
+    Promise.all([
+      fetch(`/api/official-history?${qs.toString()}`).then(r => r.ok ? r.json() : { history: [] }).catch(() => ({ history: [] })),
+      fetch('/api/users').then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([histData, usersData]) => {
+      const map = new Map();
+      (histData?.history || []).forEach(h => {
+        if (String(h.role || '').toUpperCase() === 'PPK' && h.nip) {
+          map.set(h.nip, { nip: h.nip, name: h.nama, active: !h.effective_to });
+        }
+      });
+      (Array.isArray(usersData) ? usersData : []).forEach(u => {
+        if (String(u.role || '').toUpperCase() === 'PPK' && u.nip && !map.has(u.nip)) {
+          map.set(u.nip, { nip: u.nip, name: u.name, active: u.isActive !== false });
+        }
+      });
+      setPpkOptions(Array.from(map.values()));
+    });
+  }, [user, activeYear]);
 
   const fetchData = async (selectedMethod = methodFilter) => {
     setLoading(true);
@@ -22,7 +50,17 @@ export default function RealisasiAnggaranPanel() {
         headers['X-User-Satker'] = user.idSatker || '';
       }
       
-      const qs = selectedMethod && selectedMethod !== 'Semua' ? `?method=${encodeURIComponent(selectedMethod)}` : '';
+      const params = new URLSearchParams();
+      if (selectedMethod && selectedMethod !== 'Semua') {
+        params.set('method', selectedMethod);
+      }
+      if (activeYear) {
+        params.set('tahun', String(activeYear));
+      }
+      if (ppkFilter) {
+        params.set('ppk_nip', ppkFilter);
+      }
+      const qs = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`/api/reports/absorption${qs}`, { headers });
       if (!res.ok) {
         throw new Error(`Server returned status ${res.status}`);
@@ -39,7 +77,7 @@ export default function RealisasiAnggaranPanel() {
 
   useEffect(() => {
     fetchData(methodFilter);
-  }, [user, methodFilter]);
+  }, [user, methodFilter, activeYear, ppkFilter]);
 
   const formatRupiah = (val) => {
     return 'Rp ' + Number(val || 0).toLocaleString('id-ID', { minimumFractionDigits: 0 });
@@ -110,6 +148,20 @@ export default function RealisasiAnggaranPanel() {
                 {m === 'Semua' ? 'Semua Metode' : m}
               </button>
             ))}
+            {ppkOptions.length > 0 && (
+              <select
+                value={ppkFilter}
+                onChange={(e) => setPpkFilter(e.target.value)}
+                className="ml-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 outline-none"
+              >
+                <option value="">Semua PPK</option>
+                {ppkOptions.map((p) => (
+                  <option key={p.nip} value={p.nip}>
+                    {p.name} {!p.active ? '(Pindah/Lama)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
         <div className="flex gap-2">

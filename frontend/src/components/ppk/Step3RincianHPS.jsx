@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { usePPK } from './PPKContext';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { DEFAULT_TEMPLATES } from '../../utils/defaultTemplates';
 import { Save, Search, RefreshCw, Camera, Sparkles, CheckCircle2, XCircle, AlertTriangle, Loader2, Check, FileText, ClipboardList, Edit3, Store, Globe, LayoutGrid, Clock, Trash2, Upload, Clipboard, Image, Calculator, Copy, ShieldCheck, TrendingDown, ArrowLeftRight, ExternalLink } from 'lucide-react';
 import InaprocTaxHelper from '../common/InaprocTaxHelper';
@@ -60,6 +61,7 @@ const formatCleanVendor = (vendor) => {
 };
 
 export default function Step3RincianHPS() {
+  const { activeYear } = useFiscalYear();
   const DAFTAR_KECAMATAN = [
     "Bantaran", "Banyuanyar", "Besuk", "Dringu", "Gading", "Gending", "Kotaanyar", 
     "Kraksaan", "Krucil", "Kuripan", "Leces", "Lumbang", "Maron", 
@@ -425,7 +427,7 @@ export default function Step3RincianHPS() {
     const fetchRAK = async () => {
       try {
         const idSatker = currentUser?.idSatker || satkerId || '67081'; 
-        const res = await fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${new Date().getFullYear()}`);
+        const res = await fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${activeYear}`);
         if (res.ok) {
           const data = await res.json();
           if (data.has_rka) {
@@ -773,7 +775,7 @@ export default function Step3RincianHPS() {
           updated = true;
         }
         if (!next.tahun_anggaran) {
-          next.tahun_anggaran = selectedPack.tahun || '2026';
+          next.tahun_anggaran = selectedPack.tahun || String(activeYear);
           updated = true;
         }
         return updated ? next : prev;

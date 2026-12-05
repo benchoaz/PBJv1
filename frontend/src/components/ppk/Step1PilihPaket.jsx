@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { usePPK } from './PPKContext';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { getMethodBadgeInfo } from '../../utils/methodBadge';
 import { Loader2, RefreshCw, Radio, FileText, AlertTriangle, CheckCircle2, Building2, ClipboardList, Search, Database } from 'lucide-react';
 
 
 export default function Step1PilihPaket() {
+  const { activeYear } = useFiscalYear();
   const { 
     docSettings, setDocSettings,
     step, setStep,
@@ -49,7 +51,7 @@ export default function Step1PilihPaket() {
     const loadFromDB = async () => {
       try {
         const t = new Date().getTime();
-        const res = await fetch(`/api/sirup/saved?satker_id=${satkerId}&tahun=${new Date().getFullYear()}&_t=${t}`);
+        const res = await fetch(`/api/sirup/saved?satker_id=${satkerId}&tahun=${activeYear}&_t=${t}`);
         if (!res.ok) return;
         const data = await res.json();
         if (data.success && data.packages?.length > 0) {
@@ -96,7 +98,7 @@ export default function Step1PilihPaket() {
     setSirupSyncNotif(null);
     try {
       const t = new Date().getTime();
-      const res = await fetch(`/api/sirup/satker/${idSatker}?tahun=${new Date().getFullYear()}&_t=${t}`, {
+      const res = await fetch(`/api/sirup/satker/${idSatker}?tahun=${activeYear}&_t=${t}`, {
         headers: {
           'X-User-Satker': currentUser?.idSatker || idSatker || '',
           'X-User-Role': currentUser?.role || ''
@@ -123,7 +125,7 @@ export default function Step1PilihPaket() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 satker_id: idSatker,
-                tahun_anggaran: new Date().getFullYear(),
+                tahun_anggaran: activeYear,
                 packages: pkgs.map(p => ({
                   noSirup: p.noSirup, packName: p.packName, pagu: p.pagu,
                   method: p.method, sumberDana: p.sumberDana, mak: p.mak || ''
@@ -198,7 +200,7 @@ export default function Step1PilihPaket() {
         // Reload dari DB untuk sinkronisasi penuh
         try {
           const t = new Date().getTime();
-          const dbRes = await fetch(`/api/sirup/saved?satker_id=${satkerId}&tahun=${new Date().getFullYear()}&_t=${t}`);
+          const dbRes = await fetch(`/api/sirup/saved?satker_id=${satkerId}&tahun=${activeYear}&_t=${t}`);
           if (dbRes.ok) {
             const dbData = await dbRes.json();
             if (dbData.success && dbData.packages?.length > 0) {
@@ -333,7 +335,7 @@ export default function Step1PilihPaket() {
                       }
                       
                       setIsFetchingSirup(true);
-                      const uploadRes = await fetch(`/api/sirup/satker/${satkerId}?tahun=${new Date().getFullYear()}`, {
+                      const uploadRes = await fetch(`/api/sirup/satker/${satkerId}?tahun=${activeYear}`, {
                         method: 'POST',
                         headers: {
                           'Content-Type': 'application/json',
@@ -411,7 +413,7 @@ export default function Step1PilihPaket() {
               <li>
                 Buka link resmi LKPP ini di tab baru:{" "}
                 <a 
-                  href={`https://sirup.inaproc.id/sirup/datatablectr/dataruppenyediasatker?tahun=${new Date().getFullYear()}&idSatker=${satkerId}&sEcho=1&iColumns=7&iDisplayStart=0&iDisplayLength=2000`} 
+                  href={`https://sirup.inaproc.id/sirup/datatablectr/dataruppenyediasatker?tahun=${activeYear}&idSatker=${satkerId}&sEcho=1&iColumns=7&iDisplayStart=0&iDisplayLength=2000`} 
                   target="_blank" 
                   rel="noopener noreferrer"
                   className="text-indigo-600 font-semibold underline hover:text-indigo-800"
@@ -431,7 +433,7 @@ export default function Step1PilihPaket() {
             <div className="bg-slate-50 px-5 py-3 border-b border-slate-200 flex justify-between items-center">
               <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                 {sirupFromDB && <Database className="w-3 h-3 text-slate-400" />}
-                Paket RUP LKPP {new Date().getFullYear()} — {sirupPackages.filter(p =>
+                Paket RUP LKPP {activeYear} — {sirupPackages.filter(p =>
                   (p.packName || '').toLowerCase().includes(sirupSearchQuery.toLowerCase()) ||
                   String(p.noSirup || '').includes(sirupSearchQuery.trim())
                 ).length} paket

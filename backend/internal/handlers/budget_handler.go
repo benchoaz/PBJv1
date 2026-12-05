@@ -66,6 +66,10 @@ func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) 
 	if tahun == 0 {
 		tahun = time.Now().Year()
 	}
+	if isFiscalYearLocked(h.DB, satkerID, tahun) {
+		http.Error(w, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", tahun), http.StatusForbidden)
+		return
+	}
 
 	savedCount := 0
 	for _, acc := range req.Accounts {
@@ -224,6 +228,10 @@ func (h *BudgetHandler) SaveSirupPackages(w http.ResponseWriter, r *http.Request
 	if tahun == 0 {
 		tahun = time.Now().Year()
 	}
+	if isFiscalYearLocked(h.DB, satkerID, tahun) {
+		http.Error(w, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", tahun), http.StatusForbidden)
+		return
+	}
 
 	savedCount := 0
 	for _, pkg := range req.Packages {
@@ -349,6 +357,10 @@ func (h *BudgetHandler) SaveRakAccounts(w http.ResponseWriter, r *http.Request) 
 	tahun := body.TahunAnggaran
 	if tahun == 0 {
 		tahun = time.Now().Year()
+	}
+	if isFiscalYearLocked(h.DB, satkerID, tahun) {
+		http.Error(w, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", tahun), http.StatusForbidden)
+		return
 	}
 
 	debugLog := fmt.Sprintf("[%s] [SaveRakAccounts] Payload received for Satker %s, Tahun %d, Total Accounts: %d\n", time.Now().Format(time.RFC3339), satkerID, tahun, len(body.Accounts))

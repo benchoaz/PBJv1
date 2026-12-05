@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"pbj/internal/models"
@@ -70,6 +71,16 @@ func (h *ReportHandler) GetAbsorptionReport(w http.ResponseWriter, r *http.Reque
 	// 1. Fetch finished projects
 	var projects []models.Project
 	query := h.DB.Where("status = ? OR status = ? OR status = ? OR status = ? OR status = ?", "Selesai", "Selesai (Arsip Lengkap)", "Selesai (Arsip Belum Lengkap)", "Selesai (Adendum)", "Verifikasi Adendum oleh PP")
+
+	if tahun, _ := strconv.Atoi(r.URL.Query().Get("tahun")); tahun > 0 {
+		query = query.Where("COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) = ?", tahun)
+	}
+	if ppkNip := strings.TrimSpace(r.URL.Query().Get("ppk_nip")); ppkNip != "" {
+		query = query.Where("ppk_nip = ?", ppkNip)
+	}
+	if ppNip := strings.TrimSpace(r.URL.Query().Get("pp_nip")); ppNip != "" {
+		query = query.Where("pp_nip = ?", ppNip)
+	}
 
 	// Enforce Satker access constraints
 	if userRole != "" && strings.ToLower(userRole) != "admin" {

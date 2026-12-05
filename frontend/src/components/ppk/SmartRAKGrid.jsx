@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { Save, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { buildPermendagriLookup } from '../../utils/permendagriLookup';
 
 export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetadata, dpaRincian, onValidationChange }) {
   const { user } = useAuth();
+  const { activeYear } = useFiscalYear();
   const [rakAccounts, setRakAccounts] = useState({});
   const [permendagriMeta, setPermendagriMeta] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -16,7 +18,7 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
       setIsLoading(true);
       try {
         const idSatker = satkerId || user?.idSatker || '67081';
-        const year = new Date().getFullYear();
+        const year = activeYear;
         const [res, permRes] = await Promise.all([
           fetch(`/api/rak/accounts?satker_id=${idSatker}&tahun=${year}`),
           fetch(`/api/settings/master_dpa_permendagri_${idSatker}_${year}`)
@@ -145,7 +147,7 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
       const idSatker = satkerId || user?.idSatker || '67081';
       const payload = {
         satker_id: idSatker,
-        tahun_anggaran: new Date().getFullYear(),
+        tahun_anggaran: activeYear,
         nama_skpd: user?.department || 'Satuan Kerja',
         nilai_anggaran: dpaAccounts.reduce((sum, acc) => sum + (acc.pagu || 0), 0),
         file_name: 'DPA-Integrasi-SmartRAK',
@@ -213,7 +215,7 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
       const idSatker = satkerId || user?.idSatker || '67081';
       const payload = {
         satker_id: idSatker,
-        tahun_anggaran: new Date().getFullYear(),
+        tahun_anggaran: activeYear,
         nama_skpd: user?.department || 'Satuan Kerja',
         nilai_anggaran: dpaAccounts.reduce((sum, acc) => sum + (acc.pagu || 0), 0),
         file_name: 'DPA-Integrasi-SmartRAK',

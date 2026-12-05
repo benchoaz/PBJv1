@@ -37,83 +37,135 @@ class ParseRakResult(BaseModel):
     rak_items: List[RakItem]
     pesan: str
 
+_PROG_CODE_RE = re.compile(r'^(\d\.\d{2}\.\d{2})\s*[-–]\s*(.+)$')
+_KEG_CODE_RE = re.compile(r'^(\d\.\d{2}\.\d{2}\.\d\.\d{2})\s*[-–]\s*(.+)$')
+_SUB_CODE_RE = re.compile(r'^(\d\.\d{2}\.\d{2}\.\d\.\d{2}\.\d{4})\s*[-–]\s*(.+)$')
+_HEADER_LABEL_RE = re.compile(
+    r'^(?:Urusan|Bidang\s*Urusan|SKPD|Unit\s*SKPD|Program|Kegiatan|Sub\s*Kegiatan|Nilai\s*Anggaran|Kode\s*Rekening)\b',
+    re.IGNORECASE,
+)
+
+
+def _extract_section_headers(header_text: str) -> tuple:
+    """
+    Extract (program, kegiatan, sub_kegiatan) from a RAK page/section header.
+    Uses code-segment patterns rather than trusting label names blindly so
+    SIPD shifted-header pages (where Unit SKPD holds Program, Program holds
+    Kegiatan, and Kegiatan holds Sub Kegiatan) are classified accurately.
+    """
+    lines = [l.strip() for l in header_text.splitlines() if l.strip()]
+    entries = []
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        m = re.match(r'^(Unit\s*SKPD|Program|Kegiatan|Sub\s*Kegiatan)\s*(?::\s*(.*))?$', ln, re.IGNORECASE)
+        if m:
+            val = (m.group(2) or '').strip()
+            # Handle colon on the next line (PyMuPDF vertical extraction)
+            j = i + 1
+            while j < len(lines) and not _HEADER_LABEL_RE.match(lines[j]):
+                part = lines[j].lstrip(':').strip()
+                if part:
+                    val = f"{val} {part}".strip() if val else part
+                j += 1
+            entries.append(val)
+            i = j
+        else:
+            i += 1
+
+    program = ""
+    kegiatan = ""
+    sub_kegiatan = ""
+    for val in entries:
+        if _SUB_CODE_RE.match(val):
+            sub_kegiatan = val
+        elif _KEG_CODE_RE.match(val):
+            kegiatan = val
+        elif _PROG_CODE_RE.match(val):
+            program = val
+    return program, kegiatan, sub_kegiatan
+
+
 def native_parse_rak(text: str) -> List[RakItem]:
-    res_items = []
-    
+    res_items: List[RakItem] = []
+
+    # Split multi-page RAK text at each "FORMULIR RAK BELANJA" or "RENCANA ANGGARAN KAS" page header
+    # so every Sub Kegiatan section keeps its own Program / Kegiatan / Sub Kegiatan.
+    section_splits = re.split(r'(?=RENCANA ANGGARAN KAS\b|FORMULIR\s+RAK BELANJA\b)', text, flags=re.IGNORECASE)
+    if not section_splits:
+        section_splits = [text]
+
     current_program = ""
     current_kegiatan = ""
     current_sub_kegiatan = ""
-    
-    prog_match = re.search(r'Program\s*(?::|)\s*([A-Za-z0-9\.\-\s]+?)(?=\n|Kegiatan)', text, re.IGNORECASE)
-    if prog_match:
-        current_program = prog_match.group(1).strip()
-        
-    keg_match = re.search(r'(?<!Sub )Kegiatan\s*(?::|)\s*([A-Za-z0-9\.\-\s]+?)(?=\n|Sub Kegiatan)', text, re.IGNORECASE)
-    if keg_match:
-        current_kegiatan = keg_match.group(1).strip()
-        
-    sub_match = re.search(r'Sub\s*Kegiatan\s*(?::|)\s*([A-Za-z0-9\.\-\s]+?)(?=\n|\d\.\d)', text, re.IGNORECASE)
-    if sub_match:
-        current_sub_kegiatan = sub_match.group(1).strip()
-        
-    clean_text = re.sub(r'\n', ' ', text)
+
     number_re = r'(?:0(?:,00)?|\d{1,3}(?:\.\d{3})*(?:,\d+)?|-)'
     fourteen_nums = r'(?:' + number_re + r'\s+){13}' + number_re
     kode_re = r'\b\d\.\d+(?:\.\d+)*\b'
-    
-    # We want to match: kode_rekening, followed by text (uraian) that does NOT contain another kode_rekening, followed by 14 numbers
-    # To do this safely, we use lazy matching for uraian, but ensure it doesn't cross another kode_rekening
-    # Actually, we can just split the text by kode_rekening, but it's simpler to use re.finditer with a regex that doesn't allow kode_rekening in uraian
-    # Or just use the original lazy matching since 14 numbers are highly distinctive
     full_pattern = rf'({kode_re})\s+((?:(?!{kode_re}).)+?)\s+({fourteen_nums})'
-    
-    matches = re.findall(full_pattern, clean_text)
-    for match in matches:
-        kode = match[0].strip()
-        uraian = match[1].strip()
-        nums_str = match[2]
-        
-        # Clean up uraian (remove extra "Program : ..." if it accidentally matched)
-        # Because we already parsed headers globally
-        
-        num_matches = re.findall(r'\d{1,3}(?:\.\d{3})*(?:,\d+)?', nums_str)
-        if len(num_matches) >= 14:
-            parsed_nums = []
-            for n in num_matches[-14:]: # Ensure we get the exactly 14 last matched numbers to be safe
-                clean_n = n.replace('.', '').replace(',', '.')
-                try:
-                    parsed_nums.append(int(float(clean_n)))
-                except:
-                    parsed_nums.append(0)
-                    
-            item = RakItem(
-                kodeRekening=kode,
-                uraian=uraian,
-                program=current_program,
-                kegiatan=current_kegiatan,
-                sub_kegiatan=current_sub_kegiatan,
-                total=parsed_nums[1], 
-                Januari=parsed_nums[2],
-                Februari=parsed_nums[3],
-                Maret=parsed_nums[4],
-                April=parsed_nums[5],
-                Mei=parsed_nums[6],
-                Juni=parsed_nums[7],
-                Juli=parsed_nums[8],
-                Agustus=parsed_nums[9],
-                September=parsed_nums[10],
-                Oktober=parsed_nums[11],
-                November=parsed_nums[12],
-                Desember=parsed_nums[13],
-            )
-            res_items.append(item)
+
+    for section in section_splits:
+        if not section.strip():
+            continue
+
+        # Header ends where the table starts ("Kode Rekening")
+        table_idx = re.search(r'\bKode\s+Rekening\b', section, re.IGNORECASE)
+        header_part = section[:table_idx.start()] if table_idx else section[:1500]
+        body_part = section[table_idx.end():] if table_idx else section
+
+        sec_prog, sec_keg, sec_sub = _extract_section_headers(header_part)
+        if sec_prog:
+            current_program = sec_prog
+        if sec_keg:
+            current_kegiatan = sec_keg
+        if sec_sub:
+            current_sub_kegiatan = sec_sub
+
+        clean_body = re.sub(r'\n', ' ', body_part)
+        matches = re.findall(full_pattern, clean_body)
+        for match in matches:
+            kode = match[0].strip()
+            uraian = re.sub(r'\s+', ' ', match[1]).strip()
+            nums_str = match[2]
+
+            num_matches = re.findall(r'\d{1,3}(?:\.\d{3})*(?:,\d+)?', nums_str)
+            if len(num_matches) >= 14:
+                parsed_nums = []
+                for n in num_matches[-14:]:
+                    clean_n = n.replace('.', '').replace(',', '.')
+                    try:
+                        parsed_nums.append(int(float(clean_n)))
+                    except Exception:
+                        parsed_nums.append(0)
+
+                item = RakItem(
+                    kodeRekening=kode,
+                    uraian=uraian,
+                    program=current_program,
+                    kegiatan=current_kegiatan,
+                    sub_kegiatan=current_sub_kegiatan,
+                    total=parsed_nums[1],
+                    Januari=parsed_nums[2],
+                    Februari=parsed_nums[3],
+                    Maret=parsed_nums[4],
+                    April=parsed_nums[5],
+                    Mei=parsed_nums[6],
+                    Juni=parsed_nums[7],
+                    Juli=parsed_nums[8],
+                    Agustus=parsed_nums[9],
+                    September=parsed_nums[10],
+                    Oktober=parsed_nums[11],
+                    November=parsed_nums[12],
+                    Desember=parsed_nums[13],
+                )
+                res_items.append(item)
     return res_items
 
 def refine_rak_with_ai(text_chunk: str, provider: str, api_key: str) -> List[RakItem]:
     prompt = f"""Anda adalah AI ahli yang mengekstrak data Rencana Anggaran Kas (RAK) dari teks mentah dokumen (hasil OCR/PDF/Excel).
 
-Tugas Anda: Cari baris data yang berisi "Kode Rekening" (seperti 5.1, 5.1.02, 5.1.02.01.0001, dst), lalu ekstrak Uraian, Total Anggaran, serta 12 nilai bulanan (Januari - Desember) yang berada di baris tersebut atau berdekatan dengannya.
-Selain itu, Anda harus mengidentifikasi judul "Program", "Kegiatan", dan "Sub Kegiatan" yang sedang aktif/berlaku sebelum baris rekening tersebut, dan memasukkannya ke setiap item. Jika tidak ada di chunk, biarakn string kosong.
+Tugas Anda: Cari baris data yang berisi "Kode Rekening" (seperti 5.1, 5.1.02, 5.1.02.01.001.00026, dst), lalu ekstrak Uraian, Total Anggaran, serta 12 nilai bulanan (Januari - Desember) yang berada di baris tersebut atau berdekatan dengannya.
+Selain itu, Anda harus mengidentifikasi judul "Program", "Kegiatan", dan "Sub Kegiatan" yang sedang aktif/berlaku sebelum baris rekening tersebut, dan memasukkannya ke setiap item. PERHATIAN: pada beberapa halaman SIPD, label bisa bergeser 1 baris (misal Unit SKPD berisi Program, Program berisi Kegiatan, Kegiatan berisi Sub Kegiatan) — selalu kenali berdasarkan pola kode: Program = X.XX.XX, Kegiatan = X.XX.XX.X.XX, Sub Kegiatan = X.XX.XX.X.XX.XXXX. Abaikan indikator/output. Jika tidak ada di chunk, biarkan string kosong.
 Jika nilai kosong, jadikan 0. Bersihkan semua titik/koma (misal "250.000,00" menjadi 250000 angka integer).
 
 Hanya kembalikan JSON array valid seperti format berikut, TANPA teks lain (tidak boleh ada markdown):

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"pbj/internal/handlers"
 	"pbj/internal/models"
@@ -60,9 +61,59 @@ func main() {
 		&models.BudgetRealization{},
 		&models.ProjectAddendum{},
 		&models.BudgetCommitment{},
+		&models.OfficialHistory{},
 	)
 	if err != nil {
 		log.Fatalf("Failed to auto-migrate models: %v", err)
+	}
+	// Backfill tahun_anggaran on existing projects/packages so 2026 data is preserved cleanly across year transitions
+	gormDB.Exec("UPDATE projects SET tahun_anggaran = EXTRACT(YEAR FROM created_at)::int WHERE tahun_anggaran IS NULL OR tahun_anggaran = 0")
+	gormDB.Exec("UPDATE packages SET tahun_anggaran = EXTRACT(YEAR FROM created_at)::int WHERE tahun_anggaran IS NULL OR tahun_anggaran = 0")
+	// Backfill PPK/PP identity from stored docSettings JSON on legacy projects for audit filtering
+	gormDB.Exec(`
+		UPDATE projects
+		SET
+			ppk_name = COALESCE(NULLIF(ppk_name, ''), description::jsonb->'docSettings'->>'namaPpk', ''),
+			ppk_nip  = COALESCE(NULLIF(ppk_nip, ''), description::jsonb->'docSettings'->>'nipPpk', ''),
+			pp_name  = COALESCE(NULLIF(pp_name, ''), description::jsonb->'docSettings'->>'namaPp', ''),
+			pp_nip   = COALESCE(NULLIF(pp_nip, ''), description::jsonb->'docSettings'->>'nipPp', '')
+		WHERE description IS NOT NULL
+		  AND description LIKE '{%'
+		  AND (COALESCE(ppk_nip, '') = '' OR COALESCE(pp_nip, '') = '')
+	`)
+
+	// Seed baseline official_histories for active PPK/PP/KPA users if history table is empty
+	var histCount int64
+	gormDB.Model(&models.OfficialHistory{}).Count(&histCount)
+	if histCount == 0 {
+		var activeOfficials []models.User
+		gormDB.Where("is_active = ? AND UPPER(role) IN ?", true, []string{"PPK", "PP", "KPA"}).Find(&activeOfficials)
+		currentYr := time.Now().Year()
+		for i := range activeOfficials {
+			u := activeOfficials[i]
+			satkers := strings.Split(u.IdSatker, ",")
+			primarySatker := strings.TrimSpace(satkers[0])
+			if primarySatker == "" {
+				continue
+			}
+			effFrom := time.Date(currentYr, 1, 1, 0, 0, 0, 0, time.Local)
+			if u.CreatedAt != nil && !u.CreatedAt.IsZero() {
+				effFrom = *u.CreatedAt
+			}
+			uid := u.ID
+			gormDB.Create(&models.OfficialHistory{
+				SatkerID:      primarySatker,
+				TahunAnggaran: currentYr,
+				Role:          strings.ToUpper(u.Role),
+				UserID:        &uid,
+				Nama:          u.Name,
+				NIP:           u.NIP,
+				Jabatan:       u.Department,
+				EffectiveFrom: effFrom,
+				Alasan:        "Baseline Pejabat Aktif Awal",
+				CreatedBy:     "system",
+			})
+		}
 	}
 
 	// Seed default users if none exist
@@ -105,6 +156,7 @@ func main() {
 	refineBahpHandler := handlers.NewRefineBahpHandler(gormDB)
 	refineExceptionHandler := handlers.NewRefineExceptionHandler(gormDB)
 	generateSpecHandler := handlers.NewGenerateSpecHandler(gormDB)
+	officialHistoryHandler := handlers.NewOfficialHistoryHandler(gormDB)
 
 	mux := http.NewServeMux()
 
@@ -122,6 +174,18 @@ func main() {
 	mux.HandleFunc("POST /api/users", userHandler.Create)
 	mux.HandleFunc("PUT /api/users/{id}", userHandler.Update)
 	mux.HandleFunc("DELETE /api/users/{id}", userHandler.Delete)
+
+	// Official History (PPK/PP/KPA Handover) & Fiscal Year Audit Routes
+	mux.HandleFunc("OPTIONS /api/official-history", officialHistoryHandler.Options)
+	mux.HandleFunc("GET /api/official-history", officialHistoryHandler.GetHistory)
+	mux.HandleFunc("OPTIONS /api/official-history/active", officialHistoryHandler.Options)
+	mux.HandleFunc("GET /api/official-history/active", officialHistoryHandler.GetActiveOfficials)
+	mux.HandleFunc("OPTIONS /api/official-history/handover", officialHistoryHandler.Options)
+	mux.HandleFunc("POST /api/official-history/handover", officialHistoryHandler.RecordHandover)
+	mux.HandleFunc("OPTIONS /api/fiscal-years", officialHistoryHandler.Options)
+	mux.HandleFunc("GET /api/fiscal-years", officialHistoryHandler.GetFiscalYears)
+	mux.HandleFunc("OPTIONS /api/fiscal-years/status", officialHistoryHandler.Options)
+	mux.HandleFunc("POST /api/fiscal-years/status", officialHistoryHandler.SetFiscalYearStatus)
 
 	// Setting Routes
 	mux.HandleFunc("GET /api/settings/{key}", settingHandler.GetSetting)

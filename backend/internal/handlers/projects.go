@@ -59,14 +59,17 @@ func (h *ProjectHandler) GetAll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := &models.ProjectFilter{
-		Ministry:  r.URL.Query().Get("ministry"),
-		Province:  r.URL.Query().Get("province"),
-		IdSatker:  idSatkerFilter,
-		Status:    r.URL.Query().Get("status"),
-		MinBudget: parseQueryParamFloat(r, "min_budget"),
-		MaxBudget: parseQueryParamFloat(r, "max_budget"),
-		Limit:     parseQueryParamInt(r, "limit"),
-		Offset:    parseQueryParamInt(r, "offset"),
+		Ministry:      r.URL.Query().Get("ministry"),
+		Province:      r.URL.Query().Get("province"),
+		IdSatker:      idSatkerFilter,
+		TahunAnggaran: parseQueryParamInt(r, "tahun"),
+		PpkNip:        r.URL.Query().Get("ppk_nip"),
+		PpNip:         r.URL.Query().Get("pp_nip"),
+		Status:        r.URL.Query().Get("status"),
+		MinBudget:     parseQueryParamFloat(r, "min_budget"),
+		MaxBudget:     parseQueryParamFloat(r, "max_budget"),
+		Limit:         parseQueryParamInt(r, "limit"),
+		Offset:        parseQueryParamInt(r, "offset"),
 	}
 
 	projects, err := h.repo.GetAll(filter)
@@ -128,6 +131,11 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if input.TahunAnggaran > 0 && h.repo.IsFiscalYearLocked(input.IdSatker, input.TahunAnggaran) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", input.TahunAnggaran))
+		return
+	}
+
 	project, err := h.repo.Create(&input)
 	if err != nil {
 		fmt.Printf("Create project error: %v\n", err)
@@ -170,6 +178,11 @@ func (h *ProjectHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.repo.IsFiscalYearLocked(existing.IdSatker, existing.TahunAnggaran) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", existing.TahunAnggaran))
+		return
+	}
+
 	project, err := h.repo.Update(id, &input)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to update project")
@@ -203,6 +216,11 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "Forbidden: Anda tidak memiliki akses untuk menghapus proyek satker lain")
 			return
 		}
+	}
+
+	if h.repo.IsFiscalYearLocked(existing.IdSatker, existing.TahunAnggaran) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", existing.TahunAnggaran))
+		return
 	}
 
 	if err := h.repo.Delete(id); err != nil {
@@ -285,6 +303,11 @@ func (h *ProjectHandler) Finalize(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "Forbidden: Anda tidak memiliki akses untuk memfinalisasi proyek satker lain")
 			return
 		}
+	}
+
+	if h.repo.IsFiscalYearLocked(existing.IdSatker, existing.TahunAnggaran) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("Tahun Anggaran %d berstatus Mode Audit (Read-Only)", existing.TahunAnggaran))
+		return
 	}
 
 	if err := h.repo.Finalize(id); err != nil {

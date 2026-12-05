@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react'
+import * as XLSX from 'xlsx'
 import { loadUsers, createUserRecord, updateUserRecord, deleteUserRecord } from '../utils/userStore'
+import { useFiscalYear } from '../hooks/useFiscalYear'
+import { useAuth } from '../hooks/useAuth'
 
 // Verified against https://sirup.inaproc.id (KLPD Kab. Probolinggo D182)
 const PROBOLINGGO_SATKERS = [
@@ -110,8 +113,14 @@ const PROBOLINGGO_SATKERS = [
 ];
 
 export default function UserManagement() {
+  const { activeYear } = useFiscalYear()
+  const { user: currentUser } = useAuth()
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(true)
+  const [activeTab, setActiveTab] = useState('users') // 'users' | 'history'
+  const [officialHistory, setOfficialHistory] = useState([])
+  const [historyYearFilter, setHistoryYearFilter] = useState('all')
+  const [historyRoleFilter, setHistoryRoleFilter] = useState('ALL')
 
   const [showForm, setShowForm] = useState(false)
   const [currentEditUser, setCurrentEditUser] = useState(null)
@@ -130,6 +139,26 @@ export default function UserManagement() {
   const [showPassword, setShowPassword] = useState(false)
   const [isActive, setIsActive] = useState(true)
   const [inactiveReason, setInactiveReason] = useState('')
+  const [nomorSk, setNomorSk] = useState('')
+  const [tanggalSk, setTanggalSk] = useState('')
+  const [effectiveFrom, setEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10))
+  const [handoverYear, setHandoverYear] = useState(activeYear)
+
+  const fetchOfficialHistory = async () => {
+    try {
+      const params = new URLSearchParams()
+      if (historyYearFilter !== 'all') params.set('tahun', String(historyYearFilter))
+      if (historyRoleFilter !== 'ALL') params.set('role', historyRoleFilter)
+      const qs = params.toString() ? `?${params.toString()}` : ''
+      const res = await fetch(`/api/official-history${qs}`)
+      if (res.ok) {
+        const data = await res.json()
+        setOfficialHistory(Array.isArray(data.history) ? data.history : [])
+      }
+    } catch (e) {
+      console.error('Failed to fetch official history', e)
+    }
+  }
 
   // Fetch users from backend or local fallback
   const fetchUsers = async () => {
@@ -148,6 +177,10 @@ export default function UserManagement() {
   useEffect(() => {
     fetchUsers()
   }, [])
+
+  useEffect(() => {
+    fetchOfficialHistory()
+  }, [historyYearFilter, historyRoleFilter])
 
   // Open modal for Adding
   const handleAddClick = () => {
@@ -199,6 +232,10 @@ export default function UserManagement() {
     setShowPassword(false)
     setIsActive(true)
     setInactiveReason('Pindah Tugas / Mutasi')
+    setNomorSk('')
+    setTanggalSk('')
+    setEffectiveFrom(new Date().toISOString().slice(0, 10))
+    setHandoverYear(activeYear)
     setSearchSatker('')
     setShowForm(true)
   }
@@ -234,24 +271,48 @@ export default function UserManagement() {
 
     try {
       if (replacingUser) {
-        // 1. Nonaktifkan pejabat lama tanpa menghapus riwayatnya
-        await updateUserRecord(replacingUser.id, {
-          isActive: false,
-          inactiveReason: inactiveReason.trim() || 'Pindah Tugas / Mutasi',
+        const res = await fetch('/api/official-history/handover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            satker_id: idSatker.trim(),
+            tahun_anggaran: Number(handoverYear) || activeYear,
+            role,
+            replaced_user_id: replacingUser.id,
+            replaced_nama: replacingUser.name,
+            nama: name.trim(),
+            nip: nip.trim(),
+            department: department.trim(),
+            perangkat_daerah: perangkatDaerah.trim(),
+            password: password.trim(),
+            nomor_sk: nomorSk.trim(),
+            tanggal_sk: tanggalSk.trim(),
+            effective_from: effectiveFrom || new Date().toISOString().slice(0, 10),
+            alasan: inactiveReason.trim() || 'Pindah Tugas / Mutasi',
+            created_by: currentUser?.name || currentUser?.username || 'Admin',
+            create_user: true,
+          }),
         })
-        // 2. Daftarkan pejabat pengganti pada Satker yang sama
-        await createUserRecord({
-          name: name.trim(),
-          role,
-          nip: nip.trim(),
-          perangkatDaerah: perangkatDaerah.trim(),
-          department: department.trim(),
-          idSatker: idSatker.trim(),
-          password: password.trim(),
-          isActive: true,
-          inactiveReason: '',
-        })
+        if (!res.ok) {
+          // Fallback to legacy separate calls if backend offline
+          await updateUserRecord(replacingUser.id, {
+            isActive: false,
+            inactiveReason: inactiveReason.trim() || 'Pindah Tugas / Mutasi',
+          })
+          await createUserRecord({
+            name: name.trim(),
+            role,
+            nip: nip.trim(),
+            perangkatDaerah: perangkatDaerah.trim(),
+            department: department.trim(),
+            idSatker: idSatker.trim(),
+            password: password.trim(),
+            isActive: true,
+            inactiveReason: '',
+          })
+        }
         await fetchUsers()
+        await fetchOfficialHistory()
       } else if (currentEditUser) {
         // Update existing user
         const payload = {
@@ -321,13 +382,139 @@ export default function UserManagement() {
           <p className="text-slate-400 mt-1">Kelola hak akses pengguna (PPK, PP, KPA, Admin) serta serah terima jabatan jika PPK/PP pindah tugas.</p>
         </div>
         {!showForm && (
-          <button onClick={handleAddClick} className="btn-primary text-sm flex items-center gap-2">
-            <span>➕</span> Tambah Pengguna
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('users')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                activeTab === 'users'
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+              }`}
+            >
+              Daftar Pejabat ({users.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                activeTab === 'history'
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+              }`}
+            >
+              Riwayat Pergantian PPK/PP ({officialHistory.length})
+            </button>
+            <button onClick={handleAddClick} className="btn-primary text-sm flex items-center gap-2">
+              <span>➕</span> Tambah Pengguna
+            </button>
+          </div>
         )}
       </div>
 
-      {!showForm ? (
+      {!showForm && activeTab === 'history' ? (
+      <div className="glass-panel overflow-hidden animate-slide-up p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={historyYearFilter}
+              onChange={(e) => setHistoryYearFilter(e.target.value)}
+              className="glass-input text-xs w-36"
+            >
+              <option value="all" className="bg-slate-900">Semua Tahun</option>
+              <option value={String(activeYear)} className="bg-slate-900">TA {activeYear}</option>
+              <option value="2026" className="bg-slate-900">TA 2026</option>
+              <option value="2027" className="bg-slate-900">TA 2027</option>
+            </select>
+            <select
+              value={historyRoleFilter}
+              onChange={(e) => setHistoryRoleFilter(e.target.value)}
+              className="glass-input text-xs w-36"
+            >
+              <option value="ALL" className="bg-slate-900">Semua Peran</option>
+              <option value="PPK" className="bg-slate-900">PPK</option>
+              <option value="PP" className="bg-slate-900">PP</option>
+              <option value="KPA" className="bg-slate-900">KPA</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const rows = officialHistory.map((h, i) => ({
+                No: i + 1,
+                'Tahun Anggaran': h.tahun_anggaran,
+                'Satker ID': h.satker_id,
+                Peran: h.role,
+                'Nama Pejabat': h.nama,
+                NIP: h.nip,
+                'Nomor SK': h.nomor_sk || '-',
+                'Tanggal SK': h.tanggal_sk || '-',
+                'Mulai Menjabat': h.effective_from ? String(h.effective_from).slice(0, 10) : '-',
+                'Berakhir': h.effective_to ? String(h.effective_to).slice(0, 10) : 'Masih Aktif',
+                'Menggantikan': h.replaced_nama || '-',
+                Alasan: h.alasan || '-',
+              }))
+              const ws = XLSX.utils.json_to_sheet(rows)
+              const wb = XLSX.utils.book_new()
+              XLSX.utils.book_append_sheet(wb, ws, 'Riwayat Pejabat')
+              XLSX.writeFile(wb, `Audit_Riwayat_PPK_PP_${historyYearFilter}.xlsx`)
+            }}
+            className="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold hover:bg-emerald-500/30"
+          >
+            Export Excel Audit
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-white/10 text-xs">
+            <thead className="bg-white/5">
+              <tr>
+                <th className="px-4 py-3 text-left font-semibold text-slate-300 uppercase">TA / Peran</th>
+                <th className="px-4 py-3 text-left font-semibold text-slate-300 uppercase">Nama &amp; NIP</th>
+                <th className="px-4 py-3 text-left font-semibold text-slate-300 uppercase">SK Pengangkatan</th>
+                <th className="px-4 py-3 text-left font-semibold text-slate-300 uppercase">Masa Jabatan</th>
+                <th className="px-4 py-3 text-left font-semibold text-slate-300 uppercase">Serah Terima / Alasan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {officialHistory.length === 0 ? (
+                <tr>
+                  <td colSpan="5" className="px-4 py-8 text-center text-slate-400">
+                    Belum ada riwayat pergantian PPK/PP tercatat. Gunakan tombol "Ganti Pejabat" pada Daftar Pejabat untuk mencatat serah terima berserta Nomor SK.
+                  </td>
+                </tr>
+              ) : (
+                officialHistory.map((h) => (
+                  <tr key={h.id} className="hover:bg-white/5">
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold mr-1.5">TA {h.tahun_anggaran}</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-700 text-slate-200 font-bold">{h.role}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-200">{h.nama}</div>
+                      <div className="font-mono text-[11px] text-slate-400">NIP: {h.nip || '-'}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="text-slate-200">{h.nomor_sk || '-'}</div>
+                      <div className="text-[11px] text-slate-400">{h.tanggal_sk || ''}</div>
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="text-emerald-300">Mulai: {h.effective_from ? String(h.effective_from).slice(0, 10) : '-'}</div>
+                      <div className={h.effective_to ? 'text-amber-300' : 'text-slate-400'}>
+                        {h.effective_to ? `Selesai: ${String(h.effective_to).slice(0, 10)}` : 'Masih Menjabat'}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {h.replaced_nama && <div className="text-slate-300">Menggantikan: <b>{h.replaced_nama}</b></div>}
+                      <div className="text-[11px] text-slate-400">{h.alasan || '-'}</div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      ) : !showForm ? (
       <div className="glass-panel overflow-hidden animate-slide-up">
         <table className="min-w-full divide-y divide-white/10">
           <thead className="bg-white/5">
@@ -439,15 +626,56 @@ export default function UserManagement() {
                 <div className="text-xs text-amber-200/80">
                   Akun pejabat lama akan otomatis dinonaktifkan agar riwayat dokumen lama tetap terjaga, dan pejabat pengganti di bawah ini akan didaftarkan untuk Satker <strong>{replacingUser.department}</strong>.
                 </div>
-                <div className="pt-1">
-                  <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Alasan Nonaktif Pejabat Lama</label>
-                  <input
-                    type="text"
-                    className="glass-input text-sm"
-                    value={inactiveReason}
-                    onChange={e => setInactiveReason(e.target.value)}
-                    placeholder="Contoh: Pindah Tugas / Mutasi ke OPD Lain"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Alasan Nonaktif Pejabat Lama</label>
+                    <input
+                      type="text"
+                      className="glass-input text-sm"
+                      value={inactiveReason}
+                      onChange={e => setInactiveReason(e.target.value)}
+                      placeholder="Contoh: Pindah Tugas / Mutasi ke OPD Lain"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Tahun Anggaran Penugasan</label>
+                    <input
+                      type="number"
+                      className="glass-input text-sm"
+                      value={handoverYear}
+                      onChange={e => setHandoverYear(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Nomor SK Pengangkatan</label>
+                    <input
+                      type="text"
+                      className="glass-input text-sm"
+                      value={nomorSk}
+                      onChange={e => setNomorSk(e.target.value)}
+                      placeholder="Contoh: 188.45/123/426.12/2026"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Tanggal SK</label>
+                      <input
+                        type="date"
+                        className="glass-input text-sm"
+                        value={tanggalSk}
+                        onChange={e => setTanggalSk(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">Berlaku Mulai</label>
+                      <input
+                        type="date"
+                        className="glass-input text-sm"
+                        value={effectiveFrom}
+                        onChange={e => setEffectiveFrom(e.target.value)}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

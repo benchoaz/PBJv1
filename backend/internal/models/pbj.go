@@ -13,9 +13,10 @@ const (
 )
 
 type Package struct {
-	ID        uint          `gorm:"primaryKey" json:"id"`
-	SatkerID  string        `gorm:"index" json:"satker_id"`
-	SiRUPID   string        `gorm:"index" json:"sirup_id"`
+	ID            uint          `gorm:"primaryKey" json:"id"`
+	SatkerID      string        `gorm:"index" json:"satker_id"`
+	TahunAnggaran int           `gorm:"index;default:2026" json:"tahun_anggaran"`
+	SiRUPID       string        `gorm:"index" json:"sirup_id"`
 	NamaPaket string        `json:"nama_paket"`
 	PaguTotal float64       `json:"pagu_total"`
 	Status    StatusPaket   `gorm:"type:varchar(20);default:'DRAFT'" json:"status"`

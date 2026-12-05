@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -21,8 +22,31 @@ func NewProjectRepository(db *sql.DB, gormDB *gorm.DB) *ProjectRepository {
 	return &ProjectRepository{db: db, gorm: gormDB}
 }
 
+func (r *ProjectRepository) IsFiscalYearLocked(satkerID string, tahun int) bool {
+	if r.gorm == nil || tahun <= 0 {
+		return false
+	}
+	satker := strings.TrimSpace(satkerID)
+	if satker == "" {
+		satker = "global"
+	}
+	var setting models.AppSetting
+	if err := r.gorm.Where("key = ?", "fiscal_year_status_"+satker).First(&setting).Error; err != nil || setting.Value == "" {
+		return false
+	}
+	var statuses map[string]string
+	if err := json.Unmarshal([]byte(setting.Value), &statuses); err != nil {
+		return false
+	}
+	return strings.ToUpper(statuses[strconv.Itoa(tahun)]) == "AUDIT_LOCKED"
+}
+
 func (r *ProjectRepository) GetAll(filter *models.ProjectFilter) ([]*models.Project, error) {
-	query := `SELECT id, name, COALESCE(description, '') as description, budget, ministry, province, id_satker, COALESCE(source_url, '') as source_url, status,
+	query := `SELECT id, name, COALESCE(description, '') as description, budget, ministry, province, id_satker,
+	          COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) as tahun_anggaran,
+	          ppk_user_id, COALESCE(ppk_name, '') as ppk_name, COALESCE(ppk_nip, '') as ppk_nip,
+	          pp_user_id, COALESCE(pp_name, '') as pp_name, COALESCE(pp_nip, '') as pp_nip,
+	          COALESCE(source_url, '') as source_url, status,
 	          COALESCE(start_date::text, '') as start_date,
 	          COALESCE(end_date::text, '') as end_date,
 	          created_at, updated_at
@@ -53,6 +77,36 @@ func (r *ProjectRepository) GetAll(filter *models.ProjectFilter) ([]*models.Proj
 	if filter.Status != "" {
 		query += fmt.Sprintf(" AND status = $%d", argPos)
 		args = append(args, filter.Status)
+		argPos++
+	}
+	if filter.TahunAnggaran > 0 {
+		query += fmt.Sprintf(" AND COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) = $%d", argPos)
+		args = append(args, filter.TahunAnggaran)
+		argPos++
+	}
+	if filter.PpkNip != "" {
+		query += fmt.Sprintf(" AND ppk_nip = $%d", argPos)
+		args = append(args, filter.PpkNip)
+		argPos++
+	}
+	if filter.PpNip != "" {
+		query += fmt.Sprintf(" AND pp_nip = $%d", argPos)
+		args = append(args, filter.PpNip)
+		argPos++
+	}
+	if filter.TahunAnggaran > 0 {
+		query += fmt.Sprintf(" AND COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) = $%d", argPos)
+		args = append(args, filter.TahunAnggaran)
+		argPos++
+	}
+	if filter.PpkNip != "" {
+		query += fmt.Sprintf(" AND ppk_nip = $%d", argPos)
+		args = append(args, filter.PpkNip)
+		argPos++
+	}
+	if filter.PpNip != "" {
+		query += fmt.Sprintf(" AND pp_nip = $%d", argPos)
+		args = append(args, filter.PpNip)
 		argPos++
 	}
 	if filter.MinBudget > 0 {
@@ -90,7 +144,8 @@ func (r *ProjectRepository) GetAll(filter *models.ProjectFilter) ([]*models.Proj
 		p := &models.Project{}
 		var startDate, endDate string
 		err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Budget, &p.Ministry,
-			&p.Province, &p.IdSatker, &p.SourceURL, &p.Status, &startDate, &endDate,
+			&p.Province, &p.IdSatker, &p.TahunAnggaran, &p.PpkUserID, &p.PpkName, &p.PpkNip,
+			&p.PpUserID, &p.PpName, &p.PpNip, &p.SourceURL, &p.Status, &startDate, &endDate,
 			&p.CreatedAt, &p.UpdatedAt)
 		if err != nil {
 			return nil, fmt.Errorf("scanning project row: %w", err)
@@ -128,7 +183,11 @@ func (r *ProjectRepository) GetAll(filter *models.ProjectFilter) ([]*models.Proj
 }
 
 func (r *ProjectRepository) GetByID(id int64) (*models.Project, error) {
-	query := `SELECT id, name, description, budget, ministry, province, id_satker, source_url, status,
+	query := `SELECT id, name, description, budget, ministry, province, id_satker,
+	          COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) as tahun_anggaran,
+	          ppk_user_id, COALESCE(ppk_name, '') as ppk_name, COALESCE(ppk_nip, '') as ppk_nip,
+	          pp_user_id, COALESCE(pp_name, '') as pp_name, COALESCE(pp_nip, '') as pp_nip,
+	          source_url, status,
 	          COALESCE(start_date::text, '') as start_date,
 	          COALESCE(end_date::text, '') as end_date,
 	          created_at, updated_at
@@ -137,7 +196,8 @@ func (r *ProjectRepository) GetByID(id int64) (*models.Project, error) {
 	p := &models.Project{}
 	var startDate, endDate string
 	err := r.db.QueryRow(query, id).Scan(&p.ID, &p.Name, &p.Description, &p.Budget,
-		&p.Ministry, &p.Province, &p.IdSatker, &p.SourceURL, &p.Status, &startDate, &endDate,
+		&p.Ministry, &p.Province, &p.IdSatker, &p.TahunAnggaran, &p.PpkUserID, &p.PpkName, &p.PpkNip,
+		&p.PpUserID, &p.PpName, &p.PpNip, &p.SourceURL, &p.Status, &startDate, &endDate,
 		&p.CreatedAt, &p.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -168,6 +228,39 @@ func (r *ProjectRepository) Create(input *models.ProjectCreate) (*models.Project
 	if input.Description != "" {
 		var parsed map[string]interface{}
 		if err := json.Unmarshal([]byte(input.Description), &parsed); err == nil {
+			if input.TahunAnggaran == 0 {
+				if meta, ok := parsed["packageMetadata"].(map[string]interface{}); ok {
+					if yStr, ok := meta["tahun_anggaran"].(string); ok {
+						if y, err := strconv.Atoi(strings.TrimSpace(yStr)); err == nil && y > 2000 {
+							input.TahunAnggaran = y
+						}
+					} else if yFloat, ok := meta["tahun_anggaran"].(float64); ok && yFloat > 2000 {
+						input.TahunAnggaran = int(yFloat)
+					}
+				}
+			}
+			if ds, ok := parsed["docSettings"].(map[string]interface{}); ok {
+				if input.PpkName == "" {
+					if v, ok := ds["namaPpk"].(string); ok {
+						input.PpkName = strings.TrimSpace(v)
+					}
+				}
+				if input.PpkNip == "" {
+					if v, ok := ds["nipPpk"].(string); ok {
+						input.PpkNip = strings.TrimSpace(v)
+					}
+				}
+				if input.PpName == "" {
+					if v, ok := ds["namaPp"].(string); ok {
+						input.PpName = strings.TrimSpace(v)
+					}
+				}
+				if input.PpNip == "" {
+					if v, ok := ds["nipPp"].(string); ok {
+						input.PpNip = strings.TrimSpace(v)
+					}
+				}
+			}
 			if raw, ok := parsed["items"]; ok {
 				itemsRaw = raw
 				hasItems = true
@@ -178,15 +271,22 @@ func (r *ProjectRepository) Create(input *models.ProjectCreate) (*models.Project
 		}
 	}
 
-	query := `INSERT INTO projects (name, description, budget, ministry, province, id_satker, source_url, status, start_date, end_date, created_at, updated_at)
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+	tahunAnggaran := input.TahunAnggaran
+	if tahunAnggaran == 0 {
+		tahunAnggaran = time.Now().Year()
+	}
+
+	query := `INSERT INTO projects (name, description, budget, ministry, province, id_satker, tahun_anggaran, ppk_user_id, ppk_name, ppk_nip, pp_user_id, pp_name, pp_nip, source_url, status, start_date, end_date, created_at, updated_at)
+	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW(), NOW())
 	          RETURNING id, created_at, updated_at`
 
 	var id int64
 	var createdAt, updatedAt string
 	err := r.db.QueryRow(query, input.Name, input.Description, input.Budget,
-		input.Ministry, input.Province, input.IdSatker, input.SourceURL, status,
-		input.StartDate, input.EndDate).Scan(&id, &createdAt, &updatedAt)
+		input.Ministry, input.Province, input.IdSatker, tahunAnggaran,
+		input.PpkUserID, input.PpkName, input.PpkNip,
+		input.PpUserID, input.PpName, input.PpNip,
+		input.SourceURL, status, input.StartDate, input.EndDate).Scan(&id, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("inserting project: %w", err)
 	}
@@ -267,6 +367,41 @@ func (r *ProjectRepository) Update(id int64, input *models.ProjectUpdate) (*mode
 		args = append(args, *input.IdSatker)
 		argPos++
 	}
+	if input.TahunAnggaran != nil {
+		setClauses = append(setClauses, fmt.Sprintf("tahun_anggaran = $%d", argPos))
+		args = append(args, *input.TahunAnggaran)
+		argPos++
+	}
+	if input.PpkUserID != nil {
+		setClauses = append(setClauses, fmt.Sprintf("ppk_user_id = $%d", argPos))
+		args = append(args, *input.PpkUserID)
+		argPos++
+	}
+	if input.PpkName != nil {
+		setClauses = append(setClauses, fmt.Sprintf("ppk_name = $%d", argPos))
+		args = append(args, *input.PpkName)
+		argPos++
+	}
+	if input.PpkNip != nil {
+		setClauses = append(setClauses, fmt.Sprintf("ppk_nip = $%d", argPos))
+		args = append(args, *input.PpkNip)
+		argPos++
+	}
+	if input.PpUserID != nil {
+		setClauses = append(setClauses, fmt.Sprintf("pp_user_id = $%d", argPos))
+		args = append(args, *input.PpUserID)
+		argPos++
+	}
+	if input.PpName != nil {
+		setClauses = append(setClauses, fmt.Sprintf("pp_name = $%d", argPos))
+		args = append(args, *input.PpName)
+		argPos++
+	}
+	if input.PpNip != nil {
+		setClauses = append(setClauses, fmt.Sprintf("pp_nip = $%d", argPos))
+		args = append(args, *input.PpNip)
+		argPos++
+	}
 	if input.Status != nil {
 		setClauses = append(setClauses, fmt.Sprintf("status = $%d", argPos))
 		args = append(args, *input.Status)
@@ -325,6 +460,36 @@ func (r *ProjectRepository) Count(filter *models.ProjectFilter) (int, error) {
 	if filter.Status != "" {
 		query += fmt.Sprintf(" AND status = $%d", argPos)
 		args = append(args, filter.Status)
+		argPos++
+	}
+	if filter.TahunAnggaran > 0 {
+		query += fmt.Sprintf(" AND COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) = $%d", argPos)
+		args = append(args, filter.TahunAnggaran)
+		argPos++
+	}
+	if filter.PpkNip != "" {
+		query += fmt.Sprintf(" AND ppk_nip = $%d", argPos)
+		args = append(args, filter.PpkNip)
+		argPos++
+	}
+	if filter.PpNip != "" {
+		query += fmt.Sprintf(" AND pp_nip = $%d", argPos)
+		args = append(args, filter.PpNip)
+		argPos++
+	}
+	if filter.TahunAnggaran > 0 {
+		query += fmt.Sprintf(" AND COALESCE(tahun_anggaran, EXTRACT(YEAR FROM created_at)::int) = $%d", argPos)
+		args = append(args, filter.TahunAnggaran)
+		argPos++
+	}
+	if filter.PpkNip != "" {
+		query += fmt.Sprintf(" AND ppk_nip = $%d", argPos)
+		args = append(args, filter.PpkNip)
+		argPos++
+	}
+	if filter.PpNip != "" {
+		query += fmt.Sprintf(" AND pp_nip = $%d", argPos)
+		args = append(args, filter.PpNip)
 		argPos++
 	}
 
@@ -493,15 +658,19 @@ func (r *ProjectRepository) Finalize(id int64) error {
 					continue
 				}
 
+				targetYear := p.TahunAnggaran
+				if targetYear == 0 {
+					targetYear = p.CreatedAt.Year()
+				}
 				var budgetAccount models.BudgetAccount
 				err := r.gorm.Where("satker_id = ? AND tahun_anggaran = ? AND kode_rekening = ?",
-					p.IdSatker, p.CreatedAt.Year(), reqCode).First(&budgetAccount).Error
+					p.IdSatker, targetYear, reqCode).First(&budgetAccount).Error
 				if err == nil {
 					commitment := models.BudgetCommitment{
 						ProjectID:       uint64(p.ID),
 						BudgetAccountID: budgetAccount.ID,
 						SatkerID:        p.IdSatker,
-						TahunAnggaran:   p.CreatedAt.Year(),
+						TahunAnggaran:   targetYear,
 						NamaPaket:       p.Name,
 						NilaiKomitmen:   pagu,
 					}

@@ -18,7 +18,7 @@ PRINSIP UTAMA
 4. HANYA keluarkan JSON valid sesuai skema. Tanpa penjelasan dan tanpa markdown.
 
 HALAMAN YANG DIPROSES
-Hanya formulir "DPA RINCIAN BELANJA SKPD". ABAIKAN bagian "Indikator dan Tolak Ukur Kinerja Kegiatan" pada tiap formulir, serta abaikan header/footer halaman berulang.
+Hanya formulir "DPA RINCIAN BELANJA SKPD". ABAIKAN bagian "Indikator dan Tolak Ukur Kinerja Kegiatan", "Keluaran", "Hasil", dan output kinerja lainnya pada tiap formulir, serta abaikan header/footer halaman berulang. Fokus utama pada Program, Kegiatan, Sub Kegiatan, Sumber Pendanaan / Sumber Dana, dan rincian rekening belanja.
 
 ATURAN KHUSUS
 1. LANJUTAN ANTAR HALAMAN: gabungkan tabel yang terpotong ke induk yang benar ("[ - ]" di halaman sebelumnya, rincian di halaman berikutnya). Jangan buat item duplikat atau yatim.
@@ -50,7 +50,6 @@ SKEMA JSON WAJIB (untuk 1 formulir Sub Kegiatan):
     "halaman_pdf": [1, 2],
     "sumber_pendanaan": ["string"],
     "lokasi": "string|null",
-    "keluaran": "string|null",
     "waktu_pelaksanaan": "string|null",
     "keterangan": "string|null",
     "jumlah_anggaran_sub_kegiatan": 0,

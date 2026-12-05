@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { usePPK } from './PPKContext';
+import { useFiscalYear } from '../../hooks/useFiscalYear';
 import { FileText, CheckCircle2, Edit3, Trash2, PlusCircle, AlertTriangle, XCircle, Loader2, RefreshCw, Zap, Sparkles, FolderOpen, Save, Check, Link, Database, Search, RotateCcw } from 'lucide-react';
 import SmartRAKGrid from './SmartRAKGrid';
 import { computeFileSha256, getUploadedDpaHashes, recordUploadedDpaHash } from '../../utils/dpaFileHash';
@@ -126,6 +127,7 @@ const cleanUraian = (uraian) => {
 };
 
 export default function Step2UploadDPA() {
+  const { activeYear } = useFiscalYear();
   const { 
     docSettings, setDocSettings,
     step, setStep,
@@ -209,7 +211,7 @@ export default function Step2UploadDPA() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           satker_id: satker,
-          tahun_anggaran: new Date().getFullYear(),
+          tahun_anggaran: activeYear,
           file_name: fileName || 'DPA',
           accounts: accounts.map(acc => ({
             account: acc.account,
@@ -250,7 +252,7 @@ export default function Step2UploadDPA() {
     if (!satker) return;
     if (openModal) setIsLoadingBankDpa(true);
     try {
-      const res = await fetch(`/api/dpa/accounts?satker_id=${satker}&tahun=${new Date().getFullYear()}`);
+      const res = await fetch(`/api/dpa/accounts?satker_id=${satker}&tahun=${activeYear}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data.success && Array.isArray(data.accounts)) {
@@ -301,7 +303,7 @@ export default function Step2UploadDPA() {
     const satker = currentUser?.idSatker || satkerId;
     if (!satker || dpaAccounts.length > 0) return; // Jangan load ulang kalau sudah ada
     try {
-      const res = await fetch(`/api/dpa/accounts?satker_id=${satker}&tahun=${new Date().getFullYear()}`);
+      const res = await fetch(`/api/dpa/accounts?satker_id=${satker}&tahun=${activeYear}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data.success && data.accounts?.length > 0) {
@@ -361,7 +363,7 @@ export default function Step2UploadDPA() {
     if (satker === '67881') satker = '67081';
     if (!satker) return;
     try {
-      const res = await fetch(`/api/sirup/saved?satker_id=${satker}&tahun=${new Date().getFullYear()}`);
+      const res = await fetch(`/api/sirup/saved?satker_id=${satker}&tahun=${activeYear}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data.success && data.packages?.length > 0) {
@@ -393,7 +395,7 @@ export default function Step2UploadDPA() {
     setIsFetchingSirup(true);
     try {
       const target = targetSatkerId || satkerId;
-      const response = await fetch(`/api/sirup/satker/${target}?tahun=${new Date().getFullYear()}`);
+      const response = await fetch(`/api/sirup/satker/${target}?tahun=${activeYear}`);
       if (!response.ok) throw new Error(`Server returned error: ${response.status}`);
       const data = await response.json();
       let pkgs = data.packages || data.data || (Array.isArray(data) ? data : null);
@@ -414,7 +416,7 @@ export default function Step2UploadDPA() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               satker_id: satker,
-              tahun_anggaran: new Date().getFullYear(),
+              tahun_anggaran: activeYear,
               packages: pkgs.map(p => ({
                 noSirup: p.noSirup,
                 packName: p.packName,
@@ -463,7 +465,7 @@ export default function Step2UploadDPA() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           satker_id: satker,
-          tahun_anggaran: new Date().getFullYear(),
+          tahun_anggaran: activeYear,
           packages: [{
             noSirup: pack.noSirup,
             packName: pack.packName,
@@ -584,7 +586,7 @@ export default function Step2UploadDPA() {
                   const file = e.target.files[0]
                   if (!file) return
                   const satkerForHash = currentUser?.idSatker || satkerId;
-                  const currentYear = new Date().getFullYear();
+                  const currentYear = activeYear;
                   const fileHash = await computeFileSha256(file);
                   if (satkerForHash && fileHash && bankDpaAccounts.length > 0) {
                     const hashes = await getUploadedDpaHashes(satkerForHash, currentYear);
@@ -1668,7 +1670,7 @@ export default function Step2UploadDPA() {
                                 pagu: best.pagu,
                                 method: best.method || 'Pengadaan Langsung',
                                 sumberDana: best.sumberDana || 'APBD',
-                                tahun: best.tahun || new Date().getFullYear().toString(),
+                                tahun: best.tahun || String(activeYear),
                                 klpd: currentUser?.perangkatDaerah || '',
                                 satker: currentUser?.department || '',
                                 volume: '1 Paket',
@@ -2013,8 +2015,13 @@ export default function Step2UploadDPA() {
                                 </table>
                               </div>
                             ) : (
-                              <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
-                                Belum ada rincian item — klik Edit Rincian untuk mengisi
+                              <div className="mt-2 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2 text-[11px] text-amber-900">
+                                <div className="font-bold">
+                                  Rincian item belum tersedia — PDF DPA kegiatan untuk rekening ini belum diunggah.
+                                </div>
+                                <div className="text-[10px] text-amber-800 mt-0.5">
+                                  Data saat ini baru berisi pagu/kode rekening{acc.ocr_engine === 'pandas' || !acc.fileName || acc.fileName === 'DPA' ? ' (dari Master RAK / impor lama tanpa rincian)' : ''}. Silakan upload PDF DPA kegiatan terkait atau klik <b>Edit Rincian</b> untuk mengisi manual.
+                                </div>
                               </div>
                             )}
                           </div>
@@ -2246,7 +2253,7 @@ function SirupInputRow({ acc, onLink, sirupPackages = [], onFetchSirup, selected
  pagu: pack.pagu,
  method: pack.method || 'Pengadaan Langsung',
  sumberDana: pack.sumberDana || 'APBD',
- tahun: pack.tahun || new Date().getFullYear().toString(),
+ tahun: pack.tahun || String(activeYear),
  klpd: currentUser?.perangkatDaerah || '',
  satker: currentUser?.department || '',
  volume: '1 Paket',

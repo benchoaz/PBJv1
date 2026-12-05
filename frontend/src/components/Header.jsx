@@ -1,5 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
+import { useFiscalYear } from '../hooks/useFiscalYear'
 import { dialog } from '../utils/dialog'
 
 const Icons = {
@@ -91,6 +92,57 @@ const Icons = {
   ),
 }
 
+function FiscalYearSwitcher({ user }) {
+  const { activeYear, setActiveYear, availableYears, isAuditLocked, toggleYearAuditLock } = useFiscalYear();
+  const canLock = ['admin', 'kpa', 'ppk'].includes((user?.role || '').toLowerCase());
+
+  return (
+    <div className="pt-2 border-t border-indigo-100/80 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Tahun Anggaran</label>
+        <select
+          value={activeYear}
+          onChange={(e) => setActiveYear(Number(e.target.value))}
+          className="text-[11px] font-bold text-indigo-700 bg-white border border-indigo-200 rounded-lg px-2 py-0.5 outline-none cursor-pointer"
+        >
+          {availableYears.map((y) => (
+            <option key={y} value={y}>TA {y}</option>
+          ))}
+        </select>
+      </div>
+      <div className="flex items-center justify-between gap-1">
+        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+          isAuditLocked ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-emerald-100 text-emerald-700'
+        }`}>
+          {isAuditLocked ? 'ARSIP AUDIT (READ-ONLY)' : 'TA AKTIF'}
+        </span>
+        {canLock && (
+          <button
+            type="button"
+            onClick={async () => {
+              const nextStatus = isAuditLocked ? 'ACTIVE' : 'AUDIT_LOCKED';
+              const ok = await dialog.confirm(
+                isAuditLocked
+                  ? `Buka kembali TA ${activeYear} agar bisa diedit?`
+                  : `Kunci TA ${activeYear} ke Mode Audit (Read-Only) agar data tidak berubah?`
+              );
+              if (!ok) return;
+              try {
+                await toggleYearAuditLock(activeYear, nextStatus);
+              } catch (err) {
+                alert(err.message);
+              }
+            }}
+            className="text-[9px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+          >
+            {isAuditLocked ? 'Buka Kunci' : 'Kunci Audit'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Header({ sidebarOpen, setSidebarOpen, onNavClick }) {
   const { user, logout } = useAuth()
   const location = useLocation()
@@ -176,6 +228,7 @@ export default function Header({ sidebarOpen, setSidebarOpen, onNavClick }) {
                 )}
               </div>
             </div>
+            <FiscalYearSwitcher user={user} />
           </div>
         )}
 

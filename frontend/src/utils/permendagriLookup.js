@@ -1,3 +1,52 @@
+export function getSubKegiatanTotal(sub) {
+  const explicit = Number(sub?.jumlah_anggaran_sub_kegiatan);
+  if (explicit > 0) return explicit;
+  return (sub?.rekening || []).reduce((sum, rek) => sum + (Number(rek?.jumlah) || 0), 0);
+}
+
+export function getKegiatanTotal(keg) {
+  return (keg?.sub_kegiatan || []).reduce((sum, sub) => sum + getSubKegiatanTotal(sub), 0);
+}
+
+export function getProgramTotal(prog) {
+  return (prog?.kegiatan || []).reduce((sum, keg) => sum + getKegiatanTotal(keg), 0);
+}
+
+export function computePermendagriTotals(parsedPerm) {
+  if (!parsedPerm || !Array.isArray(parsedPerm.program)) {
+    return { totalPagu: 0, totalSubKegiatan: 0, totalRekening: 0 };
+  }
+  let totalPagu = 0;
+  let totalSubKegiatan = 0;
+  let totalRekening = 0;
+  for (const prog of parsedPerm.program) {
+    totalPagu += getProgramTotal(prog);
+    for (const keg of prog?.kegiatan || []) {
+      const subs = keg?.sub_kegiatan || [];
+      totalSubKegiatan += subs.length;
+      for (const sub of subs) {
+        totalRekening += (sub?.rekening || []).length;
+      }
+    }
+  }
+  return { totalPagu, totalSubKegiatan, totalRekening };
+}
+
+/**
+ * Normalize Sumber Dana / Sumber Pendanaan from Permendagri 77/2020 sub_kegiatan or paket objects.
+ */
+export function formatSumberDana(sub, pkt = null) {
+  if (pkt?.sumber_dana) return String(pkt.sumber_dana).trim();
+  const sp = sub?.sumber_pendanaan;
+  if (Array.isArray(sp)) {
+    const joined = sp.map((s) => String(s || '').trim()).filter(Boolean).join(', ');
+    if (joined) return joined;
+  } else if (sp) {
+    return String(sp).trim();
+  }
+  return sub?.sumber_dana ? String(sub.sumber_dana).trim() : '';
+}
+
 /**
  * Build lookup maps from a Permendagri 77/2020 DPA JSON tree and resolve
  * Program / Kegiatan / Sub-Kegiatan / Sumber Dana metadata for active accounts or selectedPack.
@@ -20,7 +69,7 @@ export function buildPermendagriLookup(parsedPerm) {
           kegiatan: keg?.nama || '',
           nomor_sub_kegiatan: subCode,
           sub_kegiatan: sub?.nama || '',
-          sumber_dana: sub?.sumber_dana || '',
+          sumber_dana: formatSumberDana(sub),
         };
         if (subCode) {
           bySubCode[subCode] = baseMeta;
@@ -31,7 +80,7 @@ export function buildPermendagriLookup(parsedPerm) {
           const firstPaket = (rek?.paket || [])[0];
           byCode[code] = {
             ...baseMeta,
-            sumber_dana: firstPaket?.sumber_dana || baseMeta.sumber_dana || '',
+            sumber_dana: formatSumberDana(sub, firstPaket),
           };
         }
       }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
+import { useFiscalYear } from '../hooks/useFiscalYear'
 import { getMethodBadgeInfo } from '../utils/methodBadge'
 import { computeNegotiatedFromData, isAgreedOrLockedStatus } from '../utils/agreedSnapshot'
 
@@ -77,20 +78,57 @@ export default function ProjectList() {
   const [ppkSignImg, setPpkSignImg] = useState('')
   const [ppkSignSaving, setPpkSignSaving] = useState(false)
   const [selectedIds, setSelectedIds] = useState([])
+  const [ppkFilter, setPpkFilter] = useState('')
+  const [ppkOptions, setPpkOptions] = useState([])
   const { user } = useAuth()
+  const { activeYear, isAuditLocked } = useFiscalYear()
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const satker = user?.role === 'Admin' ? '' : (user?.idSatker || '');
+    const qs = new URLSearchParams();
+    if (satker) qs.set('satker_id', satker);
+    if (activeYear) qs.set('tahun', String(activeYear));
+    Promise.all([
+      fetch(`/api/official-history?${qs.toString()}`).then(r => r.ok ? r.json() : { history: [] }).catch(() => ({ history: [] })),
+      fetch('/api/users').then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([histData, usersData]) => {
+      const map = new Map();
+      (histData?.history || []).forEach(h => {
+        if (String(h.role || '').toUpperCase() === 'PPK' && h.nip) {
+          map.set(h.nip, { nip: h.nip, name: h.nama, active: !h.effective_to });
+        }
+      });
+      (Array.isArray(usersData) ? usersData : []).forEach(u => {
+        if (String(u.role || '').toUpperCase() === 'PPK' && u.nip && !map.has(u.nip)) {
+          map.set(u.nip, { nip: u.nip, name: u.name, active: u.isActive !== false });
+        }
+      });
+      setPpkOptions(Array.from(map.values()));
+    });
+  }, [user, activeYear]);
 
   const fetchProjects = () => {
     setLoading(true)
-    const queryParam = user?.role === 'Admin' ? '' : `?idSatker=${user?.idSatker || ''}`
-    fetch(`/api/projects${queryParam}`)
+    const params = new URLSearchParams()
+    if (user?.role !== 'Admin' && user?.idSatker) {
+      params.set('idSatker', user.idSatker)
+    }
+    if (activeYear) {
+      params.set('tahun', String(activeYear))
+    }
+    if (ppkFilter) {
+      params.set('ppk_nip', ppkFilter)
+    }
+    const qs = params.toString() ? `?${params.toString()}` : ''
+    fetch(`/api/projects${qs}`)
       .then(res => res.json())
       .then(data => setProjects(Array.isArray(data) ? data : (data?.data || [])))
       .catch(err => console.error('Failed to fetch projects:', err))
       .finally(() => setLoading(false))
   }
 
-  useEffect(() => { fetchProjects() }, [])
+  useEffect(() => { fetchProjects() }, [activeYear, ppkFilter])
 
   const handleKirimPP = async (projectId) => {
     if (!confirm('Anda yakin ingin mengirim paket ini ke Pejabat Pengadaan? Setelah dikirim, dokumen ini akan DIGEMBOK.')) return
@@ -330,7 +368,7 @@ export default function ProjectList() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {user?.role !== 'PP' && (
+            {user?.role !== 'PP' && !isAuditLocked && (
               <button
                 onClick={() => {
                   localStorage.removeItem('pbj_current_project_id');
@@ -414,6 +452,21 @@ export default function ProjectList() {
           </div>
 
           <div className="flex items-center gap-2 sm:ml-auto flex-wrap">
+            {ppkOptions.length > 0 && (
+              <select
+                value={ppkFilter}
+                onChange={(e) => setPpkFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                title="Filter paket berdasarkan PPK"
+              >
+                <option value="">Semua PPK</option>
+                {ppkOptions.map((p) => (
+                  <option key={p.nip} value={p.nip}>
+                    {p.name} {!p.active ? '(Pindah/Lama)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
             {/* Search */}
             <div className="relative flex-1 min-w-0">
               <svg className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
