@@ -979,6 +979,18 @@ export function PPKProvider({ children }) {
     }
   };
 
+  // Auto-save Draft secara otomatis saat user masuk Step >= 2 atau mengubah data DPA/HPS (tidak memengaruhi realisasi)
+  useEffect(() => {
+    if (!selectedPack || step < 2) return;
+    if (status && status !== 'Draft') return;
+
+    const timer = setTimeout(() => {
+      handleSimpanPaket(true);
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [step, selectedPack, namaAcara, dpaAccounts, dpaRincian, hpsValue, hpsPrices, packageMetadata, status]);
+
   // Peringatan browser jika ada perubahan yang belum tersimpan ke database sentral
   useEffect(() => {
     const handleBeforeUnload = (e) => {
