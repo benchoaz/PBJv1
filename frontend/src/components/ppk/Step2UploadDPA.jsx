@@ -133,12 +133,15 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
 
   const hasCocokMak = reasons.includes('Cocok MAK') || reasons.includes('Cocok Sub Kegiatan');
   const hasPaguSama = reasons.includes('Pagu Sama');
-  // Strict Sub Kegiatan check: if SiRUP has a Sub Kegiatan code, it MUST match acc's Sub Kegiatan code;
-  // otherwise, it MUST match the Sub Kegiatan name phrase.
-  const hasStrictSubGiat = sirupCodes.subCode
-    ? (accCodes.subCode === sirupCodes.subCode)
-    : (reasons.includes('Cocok Sub Kegiatan') || subNameMatched);
   const hasCocokUraian = reasons.includes('Cocok Uraian');
+  // Strict Sub Kegiatan check: if both SiRUP and Bank DPA have Sub Kegiatan codes, they MUST match.
+  // If Bank DPA lacks a saved Sub Kegiatan code (legacy rows), allow when Sub Kegiatan name matches
+  // or when MAK + Pagu + Uraian all match strongly.
+  const hasStrictSubGiat = sirupCodes.subCode
+    ? (accCodes.subCode
+        ? (accCodes.subCode === sirupCodes.subCode)
+        : (subNameMatched || (hasCocokMak && hasPaguSama && hasCocokUraian)))
+    : (reasons.includes('Cocok Sub Kegiatan') || subNameMatched);
   const isStrictRecommended = hasCocokMak && hasPaguSama && hasStrictSubGiat && hasCocokUraian;
 
   return {
@@ -297,6 +300,10 @@ export default function Step2UploadDPA() {
             account: acc.account,
             name: acc.name,
             pagu: acc.pagu,
+            program: acc.program || packageMetadata?.program || '',
+            kegiatan: acc.kegiatan || packageMetadata?.kegiatan || '',
+            sub_kegiatan: acc.sub_kegiatan || (packageMetadata?.nomor_sub_kegiatan ? `${packageMetadata.nomor_sub_kegiatan} - ${packageMetadata?.sub_kegiatan || ''}` : (packageMetadata?.sub_kegiatan || '')),
+            sumber_dana: acc.sumber_dana || packageMetadata?.sumber_dana || '',
             confidence: acc.confidence,
             ocr_engine: acc.ocr_engine,
             pagu_method: acc.pagu_method,
