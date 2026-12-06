@@ -802,15 +802,12 @@ export default function Step2UploadDPA() {
                       const hasSubMatch = scoreCheck.reasons.includes('Cocok Sub Kegiatan') || scoreCheck.reasons.includes('Cocok Kegiatan') || scoreCheck.reasons.includes('Cocok Nama Kegiatan');
 
                       if (subCodeMismatch || (!sirupCodes.subCode && !hasSubMatch)) {
-                        const proceed = window.confirm(
-                          `Peringatan: Sub Kegiatan pada DPA yang diunggah tidak cocok dengan paket SiRUP yang dipilih!\n\n` +
-                          `• Paket SiRUP (${selectedPack.kodeRup || '-'}): ${selectedPack.sub_kegiatan || selectedPack.packName || '-'}\n` +
+                        throw new Error(
+                          `Upload DPA ditolak: Sub Kegiatan pada DPA yang diunggah tidak sesuai dengan paket SiRUP yang dipilih.\n\n` +
+                          `• Paket SiRUP (${selectedPack.kodeRup || selectedPack.kode_rup || '-'}): ${selectedPack.sub_kegiatan || selectedPack.packName || '-'}\n` +
                           `• DPA Diunggah: ${result.sub_kegiatan || result.kegiatan || '-'}\n\n` +
-                          `Tetap lanjutkan menggunakan file DPA ini?`
+                          `Pastikan Anda mengunggah dokumen DPA yang sesuai dengan Sub Kegiatan pada paket SiRUP tersebut.`
                         );
-                        if (!proceed) {
-                          throw new Error('Upload DPA dibatalkan karena Sub Kegiatan tidak sesuai dengan paket SiRUP yang dipilih.');
-                        }
                       }
                     }
                     
