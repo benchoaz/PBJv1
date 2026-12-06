@@ -799,7 +799,7 @@ export default function Step2UploadDPA() {
                         pagu: 0,
                         uraian: '',
                       }, selectedPack, namaAcara, areAccountsCompatible);
-                      const hasSubMatch = scoreCheck.reasons.includes('Cocok Sub Kegiatan') || scoreCheck.reasons.includes('Cocok Nama Kegiatan');
+                      const hasSubMatch = scoreCheck.reasons.includes('Cocok Sub Kegiatan') || scoreCheck.reasons.includes('Cocok Kegiatan') || scoreCheck.reasons.includes('Cocok Nama Kegiatan');
 
                       if (subCodeMismatch || (!sirupCodes.subCode && !hasSubMatch)) {
                         const proceed = window.confirm(
