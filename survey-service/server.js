@@ -871,8 +871,29 @@ async function searchItem(page, item, index) {
       });
     }
 
+    // ── FALLBACK REGIONAL (WILAYAH PENYANGGA / PROVINSI) ──
+    // Sebelum melompat ke nasional, cari di wilayah sekitar (misal Kota Probolinggo, Pasuruan, Lumajang, Surabaya)
+    if (item.locations && item.locations.length > 0) {
+      const hasProbolinggo = item.locations.some(l => l.toLowerCase().includes('probolinggo'));
+      if (hasProbolinggo) {
+        attempts.forEach(q => {
+          let sRegUrl = 'https://katalog.inaproc.id/search?keyword=' + encodeURIComponent(q);
+          if (!item.ignorePriceLimit) {
+            const { minPrice, maxPrice } = resolvePriceRange(item);
+            if (minPrice !== null && minPrice !== undefined) sRegUrl += `&minPrice=${minPrice}`;
+            if (maxPrice !== null && maxPrice !== undefined) sRegUrl += `&maxPrice=${maxPrice}`;
+          }
+          const regNames = ['Kota Probolinggo', 'Kab. Probolinggo', 'Kab. Pasuruan', 'Kota Pasuruan', 'Kab. Lumajang', 'Kab. Situbondo', 'Kota Surabaya'];
+          const regCodes = ['35.74', '35.13', '35.14', '35.75', '35.08', '35.12', '35.78'];
+          sRegUrl += '&regionNames=' + encodeURIComponent(regNames.join(','));
+          sRegUrl += '&regionCode=' + encodeURIComponent(regCodes.join(','));
+          searchScenarios.push({ url: sRegUrl, query: q, type: 'fallback-regional' });
+        });
+      }
+    }
+
     // ── FALLBACK NASIONAL ──
-    // Jika user menginput lokasi, tapi di lokasi tersebut kosong, kita fallback cari secara nasional (tanpa region)
+    // Jika user menginput lokasi, tapi di lokasi tersebut & wilayah penyangga kosong, baru fallback cari secara nasional (tanpa region)
     if (item.locations && item.locations.length > 0) {
       attempts.forEach(q => {
         let sNasionalUrl = 'https://katalog.inaproc.id/search?keyword=' + encodeURIComponent(q);
@@ -1149,7 +1170,15 @@ async function searchItem(page, item, index) {
         );
         
         if (otherCandidates.length > 0) {
-          otherCandidates.sort((a, b) => (b.score - a.score) || (a.price - b.price));
+          const getProximityRank = (locStr) => {
+            const s = (locStr || '').toLowerCase();
+            if (!s) return 3;
+            if (item.locations && item.locations.some(l => s.includes(l.toLowerCase().replace('kab. ', '').replace('kota ', '')))) return 0;
+            if (s.includes('probolinggo') || s.includes('pasuruan') || s.includes('lumajang') || s.includes('situbondo')) return 1;
+            if (s.includes('jawa timur') || s.includes('surabaya') || s.includes('malang') || s.includes('sidoarjo') || s.includes('jember')) return 2;
+            return 3;
+          };
+          otherCandidates.sort((a, b) => (b.score - a.score) || (a.price - b.price) || (getProximityRank(a.location) - getProximityRank(b.location)));
           const seenVendors = new Set([mainVendorKey]);
           
           for (let i = 0; i < otherCandidates.length; i++) {
