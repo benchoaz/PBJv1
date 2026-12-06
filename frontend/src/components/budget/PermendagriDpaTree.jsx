@@ -12,6 +12,7 @@ const fmtRp = (val) => `Rp ${(Number(val) || 0).toLocaleString('id-ID')}`;
 export default function PermendagriDpaTree({ data, search = '' }) {
   const [expandedNodes, setExpandedNodes] = useState({});
   const [showWarnings, setShowWarnings] = useState(false);
+  const [highlightedKey, setHighlightedKey] = useState(null);
 
   const toggle = (key, defaultOpen = true) => {
     setExpandedNodes((prev) => ({
@@ -67,6 +68,56 @@ export default function PermendagriDpaTree({ data, search = '' }) {
 
   const warnings = data?.peringatan || [];
 
+  const handleJumpToWarning = (w) => {
+    const targetCode = typeof w === 'object' ? w?.kode : null;
+    if (!targetCode) return;
+
+    const programs = filteredPrograms || [];
+    for (let pIdx = 0; pIdx < programs.length; pIdx++) {
+      const prog = programs[pIdx];
+      const pKey = `p-${prog.kode || pIdx}`;
+      if (prog.kode === targetCode) {
+        setExpandedNodes((prev) => ({ ...prev, [pKey]: true }));
+        setHighlightedKey(pKey);
+        setTimeout(() => document.getElementById(pKey)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+        return;
+      }
+      const kegs = prog.kegiatan || [];
+      for (let kIdx = 0; kIdx < kegs.length; kIdx++) {
+        const keg = kegs[kIdx];
+        const kKey = `${pKey}-k-${keg.kode || kIdx}`;
+        if (keg.kode === targetCode) {
+          setExpandedNodes((prev) => ({ ...prev, [pKey]: true, [kKey]: true }));
+          setHighlightedKey(kKey);
+          setTimeout(() => document.getElementById(kKey)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+          return;
+        }
+        const subs = keg.sub_kegiatan || [];
+        for (let sIdx = 0; sIdx < subs.length; sIdx++) {
+          const sub = subs[sIdx];
+          const sKey = `${kKey}-s-${sub.kode || sIdx}`;
+          if (sub.kode === targetCode) {
+            setExpandedNodes((prev) => ({ ...prev, [pKey]: true, [kKey]: true, [sKey]: true }));
+            setHighlightedKey(sKey);
+            setTimeout(() => document.getElementById(sKey)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+            return;
+          }
+          const reks = sub.rekening || [];
+          for (let rIdx = 0; rIdx < reks.length; rIdx++) {
+            const rek = reks[rIdx];
+            const rKey = `${sKey}-r-${rek.kode || rIdx}`;
+            if (rek.kode === targetCode) {
+              setExpandedNodes((prev) => ({ ...prev, [pKey]: true, [kKey]: true, [sKey]: true, [rKey]: true }));
+              setHighlightedKey(rKey);
+              setTimeout(() => document.getElementById(rKey)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+              return;
+            }
+          }
+        }
+      }
+    }
+  };
+
   return (
     <div className="divide-y divide-slate-100">
       {warnings.length > 0 && (
@@ -85,7 +136,12 @@ export default function PermendagriDpaTree({ data, search = '' }) {
           {showWarnings && (
             <ul className="mt-2 space-y-1 text-[11px] text-amber-900 list-disc pl-5 max-h-48 overflow-y-auto">
               {warnings.map((w, idx) => (
-                <li key={idx}>
+                <li
+                  key={idx}
+                  onDoubleClick={() => handleJumpToWarning(w)}
+                  title={typeof w === 'object' && w?.kode ? 'Klik 2x untuk menuju item anomali' : undefined}
+                  className={typeof w === 'object' && w?.kode ? 'cursor-pointer hover:bg-amber-100/80 rounded px-1.5 py-0.5 transition-colors select-none' : ''}
+                >
                   {typeof w === 'string' ? w : `${w.pesan || w.level || 'Peringatan'} ${w.kode ? `(${w.kode})` : ''} ${w.halaman ? `[Hal. ${w.halaman}]` : ''}`}
                 </li>
               ))}
@@ -204,7 +260,11 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                                 const rKey = `${sKey}-r-${rek.kode || rIdx}`;
                                 const rOpen = isOpen(rKey, false);
                                 return (
-                                  <div key={rKey} className="border border-slate-200 rounded-xl overflow-hidden">
+                                  <div
+                                    key={rKey}
+                                    id={rKey}
+                                    className={`border rounded-xl overflow-hidden transition-all ${highlightedKey === rKey ? 'border-amber-500 ring-2 ring-amber-300 bg-amber-50/40' : 'border-slate-200'}`}
+                                  >
                                     <button
                                       type="button"
                                       onClick={() => toggle(rKey, false)}

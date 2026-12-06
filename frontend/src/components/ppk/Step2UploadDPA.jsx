@@ -786,6 +786,33 @@ export default function Step2UploadDPA() {
                         docType: 'DPA Paket',
                       });
                     }
+
+                    if (selectedPack && (result.sub_kegiatan || result.kegiatan)) {
+                      const sirupCodes = parseHierarchyCodes(`${selectedPack.mak || ''} ${selectedPack.sub_kegiatan || ''} ${selectedPack.kegiatan || ''} ${selectedPack.program || ''}`);
+                      const dpaCodes = parseHierarchyCodes(`${result.sub_kegiatan || ''} ${result.kegiatan || ''} ${result.program || ''}`);
+                      const subCodeMismatch = Boolean(sirupCodes.subCode && dpaCodes.subCode && sirupCodes.subCode !== dpaCodes.subCode);
+                      const scoreCheck = scoreBankDpaAccount({
+                        sub_kegiatan: result.sub_kegiatan || '',
+                        kegiatan: result.kegiatan || '',
+                        program: result.program || '',
+                        kode_rekening: '',
+                        pagu: 0,
+                        uraian: '',
+                      }, selectedPack, namaAcara, areAccountsCompatible);
+                      const hasSubMatch = scoreCheck.reasons.includes('Cocok Sub Kegiatan') || scoreCheck.reasons.includes('Cocok Nama Kegiatan');
+
+                      if (subCodeMismatch || (!sirupCodes.subCode && !hasSubMatch)) {
+                        const proceed = window.confirm(
+                          `Peringatan: Sub Kegiatan pada DPA yang diunggah tidak cocok dengan paket SiRUP yang dipilih!\n\n` +
+                          `• Paket SiRUP (${selectedPack.kodeRup || '-'}): ${selectedPack.sub_kegiatan || selectedPack.packName || '-'}\n` +
+                          `• DPA Diunggah: ${result.sub_kegiatan || result.kegiatan || '-'}\n\n` +
+                          `Tetap lanjutkan menggunakan file DPA ini?`
+                        );
+                        if (!proceed) {
+                          throw new Error('Upload DPA dibatalkan karena Sub Kegiatan tidak sesuai dengan paket SiRUP yang dipilih.');
+                        }
+                      }
+                    }
                     
                     // 3.5. Otomatis isi Metadata Paket dari hasil DPA (jika ada)
                     setPackageMetadata(prev => {
