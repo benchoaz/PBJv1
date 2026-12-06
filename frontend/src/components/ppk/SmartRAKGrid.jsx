@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useFiscalYear } from '../../hooks/useFiscalYear';
-import { Save, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Save, Loader2, CheckCircle2, AlertCircle, UploadCloud } from 'lucide-react';
 import { buildPermendagriLookup } from '../../utils/permendagriLookup';
+import RAKUploadModal from '../budget/RAKUploadModal';
 
 export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetadata, dpaRincian, onValidationChange }) {
   const { user } = useAuth();
@@ -11,6 +12,8 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
   const [permendagriMeta, setPermendagriMeta] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [showRakUploadModal, setShowRakUploadModal] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Initialize RAK data
   useEffect(() => {
@@ -97,7 +100,7 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
     if (dpaAccounts.length > 0) {
       fetchRak();
     }
-  }, [dpaAccounts, satkerId, user]);
+  }, [dpaAccounts, satkerId, user, refreshKey]);
 
   const handleInputChange = (accountCode, field, value) => {
     setRakAccounts(prev => ({
@@ -274,14 +277,25 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
           <h3 className="text-lg font-bold text-slate-800">Distribusi Rencana Anggaran Kas (RAK)</h3>
           <p className="text-xs text-slate-500">Tentukan jadwal pencairan kas per bulan berdasarkan Pagu DPA untuk diintegrasikan ke SIPD/Master Data RAK.</p>
         </div>
-        <button
-          onClick={handleSave}
-          disabled={isSaving}
-          className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl flex items-center gap-2"
-        >
-          {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          Simpan Master RAK
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowRakUploadModal(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 transition-all shadow-sm"
+            title="Unggah file RAK resmi dari SIPD (PDF / Excel)"
+          >
+            <UploadCloud className="w-4 h-4" />
+            Upload RAK (SIPD)
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={isSaving}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl flex items-center gap-2"
+          >
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            Simpan Master RAK
+          </button>
+        </div>
       </div>
 
       {/* Informasi Metadata */}
@@ -467,6 +481,17 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
             </div>
           ))}
         </div>
+      )}
+
+      {showRakUploadModal && (
+        <RAKUploadModal
+          satkerId={satkerId}
+          onClose={() => setShowRakUploadModal(false)}
+          onSuccess={() => {
+            setShowRakUploadModal(false);
+            setRefreshKey(k => k + 1);
+          }}
+        />
       )}
     </div>
   );

@@ -372,23 +372,30 @@ export function PPKProvider({ children }) {
   }, [satkerId, currentUser, dpaAccounts, selectedPack, packageMetadata, setPackageMetadata]);
 
   
-  // Helper to match DPA Account
+  // Helper to extract Kode Rekening Rincian Objek (5.x.xx.xx.xxx.xxxxx) from SIRUP MAK or DPA account
+  const extractRekeningCode = (raw) => {
+    const cleaned = String(raw || '').trim().replace(/\.+$/, '');
+    if (!cleaned) return '';
+    // Strip leading Permendagri 90 Sub-Kegiatan / Kegiatan / Program prefix if present (e.g. 7.01.01.2.09.0006.)
+    const withoutSub = cleaned.replace(/^\d+\.\d{2}\.\d{2}\.\d\.\d{2}\.\d{4}\.?/, '');
+    const fullMatch = withoutSub.match(/(5\.\d+\.\d{2}\.\d{2}\.\d{2,3}\.\d{3,5})/);
+    if (fullMatch) return fullMatch[1];
+    const partialMatch = withoutSub.match(/(5\.\d+(?:\.\d+)+)/);
+    if (partialMatch) return partialMatch[1];
+    return withoutSub;
+  };
+
+  // Helper to match DPA Account against SIRUP MAK (strict on Rincian Objek, no 6-digit false positive)
   const areAccountsCompatible = (dpaAcc, sirupMak) => {
     if (!dpaAcc || !sirupMak) return true;
-    const indexFive = sirupMak.indexOf('5.');
-    let cleanSirup = '';
-    if (indexFive !== -1) {
-      const makAccountPart = sirupMak.substring(indexFive);
-      cleanSirup = makAccountPart.replace(/[^0-9]/g, '');
-    } else {
-      cleanSirup = sirupMak.replace(/[^0-9]/g, '');
-    }
-    const cleanDpa = dpaAcc.replace(/[^0-9]/g, '');
+    const cleanDpa = extractRekeningCode(dpaAcc).replace(/[^0-9]/g, '');
+    const cleanSirup = extractRekeningCode(sirupMak).replace(/[^0-9]/g, '');
     if (!cleanDpa || !cleanSirup) return true;
-    if (cleanSirup.includes(cleanDpa) || cleanDpa.includes(cleanSirup)) return true;
-    const prefixDpa = cleanDpa.substring(0, 6);
-    const prefixSirup = cleanSirup.substring(0, 6);
-    if (prefixDpa && prefixSirup && prefixDpa === prefixSirup) return true;
+    if (cleanDpa === cleanSirup) return true;
+    // Allow prefix match only when at least Sub-Objek / Rincian level (>= 10 digits), never 6 digits (510201)
+    if (cleanDpa.length >= 10 && cleanSirup.length >= 10) {
+      if (cleanSirup.startsWith(cleanDpa) || cleanDpa.startsWith(cleanSirup)) return true;
+    }
     return false;
   };
 

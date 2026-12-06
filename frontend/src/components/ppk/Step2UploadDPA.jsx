@@ -60,8 +60,8 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
     reasons.push('Cocok Program');
   }
 
-  if (packMak && packMak.includes('5.') && areAccountsCompatible(acc.account, packMak)) {
-    score += 100;
+  if (packMak && /5\.\d+/.test(packMak) && areAccountsCompatible(acc.account, packMak)) {
+    score += 150;
     reasons.push('Cocok MAK');
   }
 
@@ -791,13 +791,15 @@ export default function Step2UploadDPA() {
                       const sirupCodes = parseHierarchyCodes(`${selectedPack.mak || ''} ${selectedPack.sub_kegiatan || ''} ${selectedPack.kegiatan || ''} ${selectedPack.program || ''}`);
                       const dpaCodes = parseHierarchyCodes(`${result.sub_kegiatan || ''} ${result.kegiatan || ''} ${result.program || ''}`);
                       const subCodeMismatch = Boolean(sirupCodes.subCode && dpaCodes.subCode && sirupCodes.subCode !== dpaCodes.subCode);
+                      const firstRek = result.rekening[0] || {};
+                      const cleanSubKegiatan = String(result.sub_kegiatan || '').split(/\s+Sumber\s+Pendanaan\b/i)[0].trim();
                       const scoreCheck = scoreBankDpaAccount({
-                        sub_kegiatan: result.sub_kegiatan || '',
+                        account: firstRek.kode_rekening || firstRek.account || '5',
+                        sub_kegiatan: cleanSubKegiatan,
                         kegiatan: result.kegiatan || '',
                         program: result.program || '',
-                        kode_rekening: '',
-                        pagu: 0,
-                        uraian: '',
+                        pagu: Number(firstRek.pagu || 0),
+                        uraian: firstRek.uraian || '',
                       }, selectedPack, namaAcara, areAccountsCompatible);
                       const hasSubMatch = scoreCheck.reasons.includes('Cocok Sub Kegiatan') || scoreCheck.reasons.includes('Cocok Kegiatan') || scoreCheck.reasons.includes('Cocok Nama Kegiatan');
 
