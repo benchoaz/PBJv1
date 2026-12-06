@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useFiscalYear } from '../hooks/useFiscalYear'
+import BotPairingModal from './common/BotPairingModal'
 import { dialog } from '../utils/dialog'
 
 const Icons = {
@@ -145,6 +147,7 @@ function FiscalYearSwitcher({ user }) {
 
 export default function Header({ sidebarOpen, setSidebarOpen, onNavClick }) {
   const { user, logout } = useAuth()
+  const [showBotModal, setShowBotModal] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -229,7 +232,18 @@ export default function Header({ sidebarOpen, setSidebarOpen, onNavClick }) {
               </div>
             </div>
             <FiscalYearSwitcher user={user} />
+            <button
+              type="button"
+              onClick={() => setShowBotModal(true)}
+              className="w-full mt-1.5 py-1.5 px-2.5 rounded-xl bg-white/80 hover:bg-white border border-indigo-200/80 text-indigo-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all shadow-xs"
+            >
+              <span>🤖</span>
+              <span>{user.telegramId ? 'Bot Telegram Terhubung' : 'Hubungkan Bot Telegram'}</span>
+            </button>
           </div>
+        )}
+        {showBotModal && user && (
+          <BotPairingModal user={user} onClose={() => setShowBotModal(false)} />
         )}
 
         {/* Navigation Menu */}

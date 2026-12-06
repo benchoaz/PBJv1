@@ -93,6 +93,15 @@ services:
     network_mode: "host"
     restart: unless-stopped
 
+  bot-service:
+    build:
+      context: ./bot-service
+      dockerfile: Dockerfile
+    network_mode: "host"
+    env_file:
+      - ./bot-service/.env
+    restart: unless-stopped
+
 # networks:
 #   podman:
 #     external: true

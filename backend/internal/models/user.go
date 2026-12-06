@@ -12,6 +12,8 @@ type User struct {
 	PerangkatDaerah string `json:"perangkatDaerah"`
 	Password        string     `json:"password"` // In a real app this should be hashed, but we keep it plain for this mock system
 	Email           string     `json:"email,omitempty"`
+	TelegramID      string     `json:"telegramId,omitempty"`
+	BotPinHash      string     `json:"-"` // Hashed 6-digit PIN for Telegram bot; never expose in JSON
 	IsActive        bool       `json:"isActive" gorm:"default:true"`
 	InactiveReason  string     `json:"inactiveReason,omitempty"`
 	CreatedAt       *time.Time `json:"created_at,omitempty" gorm:"autoCreateTime"`
@@ -26,6 +28,7 @@ type UserCreate struct {
 	IdSatker        string `json:"idSatker"`
 	PerangkatDaerah string `json:"perangkatDaerah"`
 	Password        string `json:"password"`
+	Email           string `json:"email,omitempty"`
 	IsActive        *bool  `json:"isActive,omitempty"`
 	InactiveReason  string `json:"inactiveReason,omitempty"`
 }
@@ -38,6 +41,9 @@ type UserUpdate struct {
 	IdSatker        *string `json:"idSatker,omitempty"`
 	PerangkatDaerah *string `json:"perangkatDaerah,omitempty"`
 	Password        *string `json:"password,omitempty"`
+	Email           *string `json:"email,omitempty"`
+	TelegramID      *string `json:"telegramId,omitempty"`
+	ResetBotPin     *bool   `json:"resetBotPin,omitempty"`
 	IsActive        *bool   `json:"isActive,omitempty"`
 	InactiveReason  *string `json:"inactiveReason,omitempty"`
 }

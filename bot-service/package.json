@@ -1,0 +1,16 @@
+{
+  "name": "pbjv1-bot-service",
+  "version": "1.0.0",
+  "description": "Telegram AI Bot Service for PBJv1 E-Purchasing",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test tests/smoke.test.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "dotenv": "^16.4.7",
+    "grammy": "^1.31.1",
+    "jszip": "^3.10.1"
+  }
+}

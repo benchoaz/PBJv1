@@ -132,6 +132,7 @@ export default function UserManagement() {
   const [name, setName] = useState('')
   const [role, setRole] = useState('PPK')
   const [nip, setNip] = useState('')
+  const [email, setEmail] = useState('')
   const [perangkatDaerah, setPerangkatDaerah] = useState('Pemerintah Daerah Kabupaten Probolinggo')
   const [department, setDepartment] = useState('')
   const [idSatker, setIdSatker] = useState('')
@@ -189,6 +190,7 @@ export default function UserManagement() {
     setName('')
     setRole('PPK')
     setNip('')
+    setEmail('')
     setPerangkatDaerah('Pemerintah Daerah Kabupaten Probolinggo')
     setDepartment('')
     setIdSatker('')
@@ -207,6 +209,7 @@ export default function UserManagement() {
     setName(user.name)
     setRole(user.role)
     setNip(user.nip)
+    setEmail(user.email || '')
     setPerangkatDaerah(user.perangkatDaerah || 'Pemerintah Daerah Kabupaten Probolinggo')
     setDepartment(user.department)
     setIdSatker(user.idSatker || '')
@@ -225,6 +228,7 @@ export default function UserManagement() {
     setName('')
     setRole(user.role)
     setNip('')
+    setEmail('')
     setPerangkatDaerah(user.perangkatDaerah || 'Pemerintah Daerah Kabupaten Probolinggo')
     setDepartment(user.department)
     setIdSatker(user.idSatker || '')
@@ -260,7 +264,16 @@ export default function UserManagement() {
 
     const parsedSatkerIds = idSatker.split(',').map(s => s.trim()).filter(Boolean);
     if (parsedSatkerIds.length === 0 || parsedSatkerIds.some(id => !/^\d+$/.test(id))) {
-      alert('ID Satker SIRUP harus berupa angka yang valid dari sirup.inaproc.id (contoh: 67081 atau 66937, dipisah koma jika lebih dari satu).')
+      alert('ID Satker SIRUP harus berupa angka yang valid dari sirup.inaproc.id (contoh: 67081).')
+      return
+    }
+    if (role.toUpperCase() === 'PPK' && parsedSatkerIds.length > 1) {
+      alert('PPK hanya boleh memegang 1 OPD (1 ID Satker). Jika PPK pindah tugas, gunakan tombol Mutasi/Nonaktifkan.')
+      return
+    }
+
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      alert('Format Email tidak valid! Contoh: nama@probolinggokab.go.id')
       return
     }
 
@@ -319,6 +332,7 @@ export default function UserManagement() {
           name, 
           role, 
           nip, 
+          email: email.trim(),
           perangkatDaerah,
           department,
           idSatker,
@@ -337,6 +351,7 @@ export default function UserManagement() {
           name,
           role,
           nip,
+          email: email.trim(),
           perangkatDaerah,
           department,
           idSatker,
@@ -541,6 +556,12 @@ export default function UserManagement() {
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm font-medium text-slate-200">{user.name}</div>
                     <div className="text-xs text-slate-400 font-mono">NIP: {user.nip}</div>
+                    {user.email && <div className="text-[11px] text-sky-300 mt-0.5">{user.email}</div>}
+                    {user.telegramId && (
+                      <span className="inline-block mt-1 px-2 py-0.5 text-[10px] rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                        Telegram Terhubung
+                      </span>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`px-3 py-1 text-xs rounded-full border ${
@@ -830,6 +851,37 @@ export default function UserManagement() {
                     </div>
                   </div>
                 </>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Email Resmi (untuk OTP Bot Telegram)</label>
+                <input
+                  type="email"
+                  className="glass-input"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="Contoh: pejabat@probolinggokab.go.id"
+                />
+              </div>
+
+              {currentEditUser?.telegramId && (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-sky-500/10 border border-sky-500/30">
+                  <div className="text-xs text-sky-200">
+                    Telegram ID terhubung: <span className="font-mono font-semibold">{currentEditUser.telegramId}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm('Putuskan ikatan Telegram dan reset PIN Bot untuk user ini?')) return;
+                      await updateUserRecord(currentEditUser.id, { telegramId: '', resetBotPin: true });
+                      setCurrentEditUser(prev => prev ? { ...prev, telegramId: '' } : prev);
+                      await fetchUsers();
+                    }}
+                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/30 hover:bg-rose-500/30"
+                  >
+                    Putuskan & Reset PIN
+                  </button>
+                </div>
               )}
 
               <div>

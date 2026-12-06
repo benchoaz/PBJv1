@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"pbj/internal/models"
 
@@ -57,6 +58,7 @@ func (h *UserHandler) Create(w http.ResponseWriter, r *http.Request) {
 		IdSatker:        req.IdSatker,
 		PerangkatDaerah: req.PerangkatDaerah,
 		Password:        req.Password,
+		Email:           strings.TrimSpace(req.Email),
 		IsActive:        isActive,
 		InactiveReason:  req.InactiveReason,
 	}
@@ -110,6 +112,15 @@ func (h *UserHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Password != nil {
 		user.Password = *req.Password
+	}
+	if req.Email != nil {
+		user.Email = strings.TrimSpace(*req.Email)
+	}
+	if req.TelegramID != nil {
+		user.TelegramID = strings.TrimSpace(*req.TelegramID)
+	}
+	if req.ResetBotPin != nil && *req.ResetBotPin {
+		user.BotPinHash = ""
 	}
 	if req.IsActive != nil {
 		user.IsActive = *req.IsActive

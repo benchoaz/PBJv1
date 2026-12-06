@@ -62,6 +62,9 @@ func main() {
 		&models.ProjectAddendum{},
 		&models.BudgetCommitment{},
 		&models.OfficialHistory{},
+		&models.BotOtpToken{},
+		&models.BotAuditLog{},
+		&models.BotPairToken{},
 	)
 	if err != nil {
 		log.Fatalf("Failed to auto-migrate models: %v", err)
@@ -273,6 +276,7 @@ func main() {
 	refineExceptionHandler := handlers.NewRefineExceptionHandler(gormDB)
 	generateSpecHandler := handlers.NewGenerateSpecHandler(gormDB)
 	officialHistoryHandler := handlers.NewOfficialHistoryHandler(gormDB)
+	botAuthHandler := handlers.NewBotAuthHandler(gormDB)
 
 	mux := http.NewServeMux()
 
@@ -282,6 +286,24 @@ func main() {
 
 	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
 	mux.HandleFunc("GET /api/auth/me", authHandler.Me)
+
+	// Telegram Bot Auth Routes (Email OTP + 6-digit PIN)
+	mux.HandleFunc("OPTIONS /api/bot/auth/status", botAuthHandler.Options)
+	mux.HandleFunc("GET /api/bot/auth/status", botAuthHandler.Status)
+	mux.HandleFunc("OPTIONS /api/bot/auth/request-otp", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/request-otp", botAuthHandler.RequestOTP)
+	mux.HandleFunc("OPTIONS /api/bot/auth/verify-otp", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/verify-otp", botAuthHandler.VerifyOTP)
+	mux.HandleFunc("OPTIONS /api/bot/auth/set-pin", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/set-pin", botAuthHandler.SetPIN)
+	mux.HandleFunc("OPTIONS /api/bot/auth/verify-pin", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/verify-pin", botAuthHandler.VerifyPIN)
+	mux.HandleFunc("OPTIONS /api/bot/auth/pair-token", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/pair-token", botAuthHandler.CreatePairToken)
+	mux.HandleFunc("OPTIONS /api/bot/auth/pair-verify", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/pair-verify", botAuthHandler.VerifyPairToken)
+	mux.HandleFunc("OPTIONS /api/bot/auth/reconnect-otp", botAuthHandler.Options)
+	mux.HandleFunc("POST /api/bot/auth/reconnect-otp", botAuthHandler.RequestReconnectOTP)
 	
 	// User Routes
 	mux.HandleFunc("OPTIONS /api/users", userHandler.Options)
