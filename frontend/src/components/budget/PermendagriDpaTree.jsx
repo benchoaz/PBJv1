@@ -72,6 +72,11 @@ export default function PermendagriDpaTree({ data, search = '' }) {
     const targetCode = typeof w === 'object' ? w?.kode : null;
     if (!targetCode) return;
 
+    const msgNums = typeof w?.pesan === 'string'
+      ? (w.pesan.match(/\d+(?:\.\d+)?/g) || []).map((n) => parseFloat(n)).filter((n) => !Number.isNaN(n) && n > 0)
+      : [];
+
+    const rekMatches = [];
     const programs = filteredPrograms || [];
     for (let pIdx = 0; pIdx < programs.length; pIdx++) {
       const prog = programs[pIdx];
@@ -107,15 +112,41 @@ export default function PermendagriDpaTree({ data, search = '' }) {
             const rek = reks[rIdx];
             const rKey = `${sKey}-r-${rek.kode || rIdx}`;
             if (rek.kode === targetCode) {
-              setExpandedNodes((prev) => ({ ...prev, [pKey]: true, [kKey]: true, [sKey]: true, [rKey]: true }));
-              setHighlightedKey(rKey);
-              setTimeout(() => document.getElementById(rKey)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
-              return;
+              rekMatches.push({ pKey, kKey, sKey, rKey, rek });
             }
           }
         }
       }
     }
+
+    if (rekMatches.length === 0) return;
+
+    let chosen = rekMatches[0];
+    if (rekMatches.length > 1 && msgNums.length > 0) {
+      const exact = rekMatches.find(({ rek }) =>
+        (rek.paket || []).some((pkt) =>
+          (pkt.komponen || []).some((komp) =>
+            (komp.rincian || []).some((r) => {
+              const vals = [r.koefisien, r.harga, r.jumlah]
+                .map((v) => parseFloat(String(v ?? '').replace(/[^\d.]/g, '')))
+                .filter((v) => !Number.isNaN(v) && v > 0);
+              return vals.some((v) => msgNums.some((m) => Math.abs(v - m) < 0.01));
+            })
+          )
+        )
+      );
+      if (exact) chosen = exact;
+    }
+
+    setExpandedNodes((prev) => ({
+      ...prev,
+      [chosen.pKey]: true,
+      [chosen.kKey]: true,
+      [chosen.sKey]: true,
+      [chosen.rKey]: true,
+    }));
+    setHighlightedKey(chosen.rKey);
+    setTimeout(() => document.getElementById(chosen.rKey)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
   };
 
   return (
