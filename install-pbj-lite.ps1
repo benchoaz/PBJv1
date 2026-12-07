@@ -7,6 +7,26 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Host.UI.RawUI.WindowTitle = "PBJ System - Installer Mode Ringan"
 
+function Download-FileClean {
+    param(
+        [string]$Url,
+        [string]$OutFile,
+        [string]$Label = "file"
+    )
+    if (Test-Path $OutFile) {
+        Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+    }
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -L --retry 5 --retry-delay 3 --connect-timeout 30 --progress-bar -o $OutFile $Url
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+            throw "Gagal mengunduh $Label (koneksi terputus/reset). Silakan periksa koneksi internet lalu jalankan ulang installer."
+        }
+    } else {
+        Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+    }
+}
+
 function Expand-ZipClean {
     param(
         [string]$ZipPath,
@@ -83,11 +103,7 @@ function Ensure-GoPortable {
 
     $goZip = "$RepoDir\lite-runtime\go.zip"
     $goUrl = "https://go.dev/dl/$goVer.windows-amd64.zip"
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe -L --retry 3 --progress-bar -o $goZip $goUrl
-    } else {
-        Invoke-WebRequest -Uri $goUrl -OutFile $goZip -UseBasicParsing
-    }
+    Download-FileClean -Url $goUrl -OutFile $goZip -Label "Go Portable ($goVer)"
     Expand-ZipClean -ZipPath $goZip -DestPath "$RepoDir\lite-runtime" -Label "Go Portable ($goVer)"
     Remove-Item $goZip -Force -ErrorAction SilentlyContinue
     if (-not (Test-Path "$portableGoBin\go.exe") -or -not (Test-Path "$portableGoRoot\src\net\http")) {
@@ -180,11 +196,7 @@ if (-not (Test-Path "$pgRoot\bin\pg_ctl.exe")) {
     $pgZip = "$RepoDir\lite-runtime\pgsql.zip"
     $pgUrl = "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip"
     Write-Host "  Mengunduh PostgreSQL 17 Portable (~250 MB)..." -ForegroundColor DarkYellow
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe -L --retry 3 --progress-bar -o $pgZip $pgUrl
-    } else {
-        Invoke-WebRequest -Uri $pgUrl -OutFile $pgZip -UseBasicParsing
-    }
+    Download-FileClean -Url $pgUrl -OutFile $pgZip -Label "PostgreSQL 17 Portable"
     Expand-ZipClean -ZipPath $pgZip -DestPath "$RepoDir\lite-runtime" -Label "PostgreSQL 17 Portable"
     Remove-Item $pgZip -Force -ErrorAction SilentlyContinue
 }
