@@ -32,6 +32,35 @@ func ParseDPAPermendagri(w http.ResponseWriter, r *http.Request) {
 	proxyDPAParse(w, r, "/parse-dpa-permendagri", 10*time.Minute)
 }
 
+// ParseDPAPermendagriAsync starts an async DPA-SKPD extraction job and returns job_id immediately.
+func ParseDPAPermendagriAsync(w http.ResponseWriter, r *http.Request) {
+	proxyDPAParse(w, r, "/parse-dpa-permendagri/async", 60*time.Second)
+}
+
+// GetParseDPAPermendagriStatus polls the status of an async DPA-SKPD extraction job.
+func GetParseDPAPermendagriStatus(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("job_id")
+	if jobID == "" {
+		http.Error(w, "job_id wajib diisi", http.StatusBadRequest)
+		return
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("%s/parse-dpa-permendagri/status/%s", getDpaParserURL(), jobID))
+	if err != nil {
+		http.Error(w, "Layanan DPA Parser tidak tersedia: "+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		http.Error(w, "Gagal membaca respons dari parser", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	w.Write(body)
+}
+
 func proxyDPAParse(w http.ResponseWriter, r *http.Request, endpointPath string, timeout time.Duration) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

@@ -285,7 +285,7 @@ export default function SmartRAKGrid({ dpaAccounts = [], satkerId, packageMetada
             title="Unggah file RAK resmi dari SIPD (PDF / Excel)"
           >
             <UploadCloud className="w-4 h-4" />
-            Upload RAK (SIPD)
+            Upload RAK Parsial (PDF/Excel)
           </button>
           <button
             onClick={handleSave}

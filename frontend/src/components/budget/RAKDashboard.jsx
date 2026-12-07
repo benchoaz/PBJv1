@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useFiscalYear } from '../../hooks/useFiscalYear';
-import { UploadCloud, FileSpreadsheet, FileText, AlertCircle, CheckCircle2, Loader2, Info, CheckCircle, Search, Trash2, Printer } from 'lucide-react';
+import { UploadCloud, FileSpreadsheet, FileText, AlertCircle, CheckCircle2, Loader2, Info, CheckCircle, Search, Trash2, Printer, Pencil, RefreshCw, X } from 'lucide-react';
 import { exportDpaToExcel, exportDpaToPdf } from '../../utils/dpaExport';
 import { buildPermendagriLookup, computePermendagriTotals } from '../../utils/permendagriLookup';
 import RAKUploadModal from './RAKUploadModal';
@@ -21,6 +21,98 @@ export default function RAKDashboard() {
   const [showDpaModal, setShowDpaModal] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1); // 1-12
+  const [editingRak, setEditingRak] = useState(null);
+  const [isSyncingRak, setIsSyncingRak] = useState(false);
+
+  const handleSyncRakWithDpa = async () => {
+    if (!accounts.length) return;
+    const dpaMap = new Map();
+    if (permendagriDpa?.program) {
+      for (const prog of permendagriDpa.program) {
+        for (const keg of prog.kegiatan || []) {
+          for (const sub of keg.sub_kegiatan || []) {
+            for (const rek of sub.rekening || []) {
+              const code = (rek.kode || '').trim();
+              if (code) dpaMap.set(code, { uraian: rek.uraian || '', pagu: Number(rek.jumlah) || 0 });
+            }
+          }
+        }
+      }
+    }
+    for (const d of dpaAccounts) {
+      const code = (d.kode_rekening || '').trim();
+      if (code && !dpaMap.has(code)) {
+        dpaMap.set(code, { uraian: d.uraian_rekening || '', pagu: Number(d.pagu_dpa) || 0 });
+      }
+    }
+    if (dpaMap.size === 0) {
+      alert('Data DPA masih kosong. Silakan upload Master DPA terlebih dahulu.');
+      return;
+    }
+    setIsSyncingRak(true);
+    let updatedCount = 0;
+    try {
+      const nextAccounts = [...accounts];
+      for (let i = 0; i < nextAccounts.length; i++) {
+        const acc = nextAccounts[i];
+        const match = dpaMap.get((acc.kode_rekening || '').trim());
+        if (match && (acc.anggaran_tahun !== match.pagu || (match.uraian && acc.uraian !== match.uraian))) {
+          const res = await fetch(`/api/rak/accounts/${acc.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              uraian: match.uraian || acc.uraian,
+              anggaran_tahun: match.pagu,
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.account) nextAccounts[i] = { ...acc, ...data.account };
+            updatedCount++;
+          }
+        }
+      }
+      setAccounts(nextAccounts);
+      alert(`Sinkronisasi selesai: ${updatedCount} rekening RAK diperbarui sesuai Master DPA.`);
+    } catch (err) {
+      alert('Gagal sinkronisasi RAK dengan DPA: ' + err.message);
+    } finally {
+      setIsSyncingRak(false);
+    }
+  };
+
+  const handleSaveRakEdit = async (e) => {
+    e.preventDefault();
+    if (!editingRak) return;
+    try {
+      const res = await fetch(`/api/rak/accounts/${editingRak.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kode_rekening: editingRak.kode_rekening,
+          uraian: editingRak.uraian,
+          anggaran_tahun: Number(editingRak.anggaran_tahun) || 0,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setAccounts((prev) => prev.map((a) => (a.id === editingRak.id ? { ...a, ...data.account } : a)));
+      setEditingRak(null);
+    } catch (err) {
+      alert('Gagal menyimpan perubahan RAK: ' + err.message);
+    }
+  };
+
+  const handleDeleteRak = async (acc) => {
+    if (!confirm(`Hapus rekening RAK "${acc.kode_rekening} - ${acc.uraian}"?`)) return;
+    try {
+      const res = await fetch(`/api/rak/accounts/${acc.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      setAccounts((prev) => prev.filter((a) => a.id !== acc.id));
+    } catch (err) {
+      alert('Gagal menghapus rekening RAK: ' + err.message);
+    }
+  };
 
   const permLookup = useMemo(() => buildPermendagriLookup(permendagriDpa), [permendagriDpa]);
   const permTotals = useMemo(() => computePermendagriTotals(permendagriDpa), [permendagriDpa]);
@@ -212,7 +304,29 @@ export default function RAKDashboard() {
             </div>
           </div>
           {permendagriDpa ? (
-            <PermendagriDpaTree data={permendagriDpa} search={dpaSearch} />
+            <PermendagriDpaTree
+              data={permendagriDpa}
+              search={dpaSearch}
+              onUpdateData={async (updatedDpa) => {
+                setPermendagriDpa(updatedDpa);
+                try {
+                  const targetSatker = user?.idSatker || '67081';
+                  const targetYear = activeYear || new Date().getFullYear();
+                  const res = await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      key: `master_dpa_permendagri_${targetSatker}_${targetYear}`,
+                      value: JSON.stringify(updatedDpa),
+                    }),
+                  });
+                  if (!res.ok) throw new Error(await res.text());
+                } catch (err) {
+                  console.error('Gagal menyimpan perubahan DPA:', err);
+                  alert('Gagal menyimpan perubahan DPA ke server.');
+                }
+              }}
+            />
           ) : filteredDpa.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">
               Belum ada data Master DPA. Klik <b>Upload DPA Keseluruhan (PDF)</b> di atas untuk mengimpor DPA 1 tahun anggaran.
@@ -314,11 +428,22 @@ export default function RAKDashboard() {
                   Menjadi acuan ketersediaan anggaran untuk {accounts.length} kode rekening
                 </p>
               </div>
-              <div className="text-right">
-                <div className="text-indigo-100 text-xs mb-1 uppercase tracking-wider font-semibold">Total Pagu Pengadaan</div>
-                <div className="text-3xl font-extrabold tracking-tight">
-                  Rp {(activeRka.nilai_anggaran || accounts.reduce((acc, curr) => acc + curr.anggaran_tahun, 0)).toLocaleString()}
+              <div className="text-right flex flex-col items-end gap-2">
+                <div>
+                  <div className="text-indigo-100 text-xs mb-1 uppercase tracking-wider font-semibold">Total Pagu Pengadaan</div>
+                  <div className="text-3xl font-extrabold tracking-tight">
+                    Rp {(activeRka.nilai_anggaran || accounts.reduce((acc, curr) => acc + curr.anggaran_tahun, 0)).toLocaleString()}
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleSyncRakWithDpa}
+                  disabled={isSyncingRak}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/25 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingRak ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingRak ? 'Menyinkronkan...' : 'Sinkronkan dengan DPA'}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -430,7 +555,27 @@ export default function RAKDashboard() {
                         Rp {realisasi.toLocaleString()}
                       </td>
                       <td className="px-4 py-3 text-sm font-bold text-emerald-600 text-right whitespace-nowrap">
-                        Rp {sisa.toLocaleString()}
+                        <div className="flex items-center justify-end gap-2">
+                          <span>Rp {sisa.toLocaleString()}</span>
+                          <span className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              title="Edit Rekening RAK"
+                              onClick={() => setEditingRak({ ...acc })}
+                              className="p-1 rounded hover:bg-indigo-100 text-slate-400 hover:text-indigo-700"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Hapus Rekening RAK"
+                              onClick={() => handleDeleteRak(acc)}
+                              className="p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        </div>
                       </td>
                     </tr>
                     );
@@ -477,6 +622,57 @@ export default function RAKDashboard() {
             alert(`✅ Master DPA berhasil diimpor (${count} kode rekening tersimpan)!`);
           }}
         />
+      )}
+      {editingRak && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleSaveRakEdit} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-slate-800">Edit Rekening RAK</h4>
+              <button type="button" onClick={() => setEditingRak(null)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Kode Rekening</label>
+              <input
+                type="text"
+                value={editingRak.kode_rekening || ''}
+                onChange={(e) => setEditingRak({ ...editingRak, kode_rekening: e.target.value })}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Uraian Rekening</label>
+              <textarea
+                rows={2}
+                value={editingRak.uraian || ''}
+                onChange={(e) => setEditingRak({ ...editingRak, uraian: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Pagu Total RAK (Rp)</label>
+              <input
+                type="number"
+                min="0"
+                value={editingRak.anggaran_tahun ?? 0}
+                onChange={(e) => setEditingRak({ ...editingRak, anggaran_tahun: e.target.value })}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingRak(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl">
+                Batal
+              </button>
+              <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl">
+                Simpan Perubahan
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

@@ -87,14 +87,26 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
       const hashes = await getUploadedDpaHashes(targetSatker, year);
       const prevUpload = hashes[fileHash];
       if (prevUpload) {
-        const skipReupload = confirm(
-          `File DPA ini identik dengan yang sudah pernah diunggah (${prevUpload.fileName || file.name}).\n\n` +
-          `Klik OK untuk membatalkan upload ulang (data sudah tersimpan di Master DPA).\n` +
-          `Klik Cancel jika tetap ingin memproses ulang PDF ini.`
-        );
-        if (skipReupload) {
-          onClose?.();
-          return;
+        let hasSavedAccounts = true;
+        try {
+          const checkRes = await fetch(`/api/dpa/accounts?satker_id=${encodeURIComponent(targetSatker)}&tahun=${year}`);
+          if (checkRes.ok) {
+            const checkData = await checkRes.json();
+            hasSavedAccounts = Number(checkData?.total || 0) > 0;
+          }
+        } catch {
+          // If check fails, fall back to existing behavior
+        }
+        if (hasSavedAccounts) {
+          const skipReupload = confirm(
+            `File DPA ini identik dengan yang sudah pernah diunggah (${prevUpload.fileName || file.name}).\n\n` +
+            `Klik OK untuk membatalkan upload ulang (data sudah tersimpan di Master DPA).\n` +
+            `Klik Cancel jika tetap ingin memproses ulang PDF ini.`
+          );
+          if (skipReupload) {
+            onClose?.();
+            return;
+          }
         }
       }
     }
@@ -142,7 +154,7 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
       const formData = new FormData();
       formData.append('file', file);
 
-      const parseRes = await fetch('/api/dpa/parse-permendagri', {
+      const parseRes = await fetch('/api/dpa/parse-permendagri/async', {
         method: 'POST',
         headers,
         body: formData,
@@ -151,7 +163,33 @@ export default function DpaMasterUploadModal({ onClose, onSuccess, satkerId }) {
         const errText = await parseRes.text();
         throw new Error(`Gagal parse DPA (${parseRes.status}): ${errText}`);
       }
-      const parsed = await parseRes.json();
+      const jobInfo = await parseRes.json();
+      const jobId = jobInfo?.job_id;
+      if (!jobId) {
+        throw new Error('Server tidak mengembalikan job_id untuk proses DPA.');
+      }
+
+      let parsed = null;
+      const maxPolls = 200; // ~10 menit (interval 3 detik)
+      for (let i = 0; i < maxPolls; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        setStatusText(`Memproses DPA-SKPD dengan AI... (${(i + 1) * 3} detik)`);
+        const statusRes = await fetch(`/api/dpa/parse-permendagri/status/${encodeURIComponent(jobId)}`);
+        if (!statusRes.ok) {
+          throw new Error(`Gagal memeriksa status parsing DPA (${statusRes.status}).`);
+        }
+        const statusData = await statusRes.json();
+        if (statusData.status === 'completed') {
+          parsed = statusData.result;
+          break;
+        }
+        if (statusData.status === 'failed') {
+          throw new Error(statusData.error || 'Gagal mengekstrak DPA Permendagri 77/2020.');
+        }
+      }
+      if (!parsed) {
+        throw new Error('Proses parsing DPA melebihi batas waktu (10 menit).');
+      }
       if (!parsed.success || !Array.isArray(parsed.program) || parsed.program.length === 0) {
         throw new Error(parsed.detail || 'Tidak ditemukan formulir DPA Rincian Belanja SKPD pada file PDF tersebut.');
       }

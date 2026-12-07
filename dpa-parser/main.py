@@ -2276,3 +2276,48 @@ async def parse_dpa_permendagri(
     finally:
         if doc is not None:
             doc.close()
+
+
+def background_parse_dpa_permendagri(job_id: str, file_bytes: bytes, filename: str, x_ai_provider: str, x_ai_key: str):
+    doc = None
+    try:
+        from permendagri_extractor import extract_dpa_permendagri
+        doc = fitz.open(stream=file_bytes, filetype='pdf')
+        result = extract_dpa_permendagri(doc, x_ai_provider, x_ai_key, call_ai_api)
+        result["filename"] = filename
+        result["total_halaman"] = len(doc)
+        parse_jobs[job_id] = {"status": "completed", "result": result, "error": None}
+    except Exception as e:
+        parse_jobs[job_id] = {"status": "failed", "result": None, "error": str(e)}
+    finally:
+        if doc is not None:
+            doc.close()
+
+
+@app.post('/parse-dpa-permendagri/async', response_model=ParseJobResponse)
+async def parse_dpa_permendagri_async(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    x_ai_provider: Optional[str] = Header(None),
+    x_ai_key: Optional[str] = Header(None),
+):
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(400, 'Endpoint ini khusus untuk file PDF DPA-SKPD.')
+    if not (x_ai_provider and x_ai_key):
+        raise HTTPException(400, 'Header X-AI-Provider dan X-AI-Key wajib diisi untuk ekstraksi Permendagri 77/2020.')
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(400, 'Berkas kosong.')
+
+    job_id = str(uuid.uuid4())
+    parse_jobs[job_id] = {"status": "processing", "result": None, "error": None}
+    background_tasks.add_task(background_parse_dpa_permendagri, job_id, file_bytes, file.filename, x_ai_provider, x_ai_key)
+    return ParseJobResponse(job_id=job_id, status="processing")
+
+
+@app.get('/parse-dpa-permendagri/status/{job_id}')
+def get_parse_dpa_permendagri_status(job_id: str):
+    if job_id not in parse_jobs:
+        raise HTTPException(404, "Job not found")
+    return parse_jobs[job_id]

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ChevronDown, ChevronRight, AlertTriangle, Calendar, MapPin, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, AlertTriangle, Calendar, MapPin, Layers, Pencil, Trash2, X } from 'lucide-react';
 import { getProgramTotal, getKegiatanTotal, getSubKegiatanTotal } from '../../utils/permendagriLookup';
 
 const BULAN_LABELS = [
@@ -9,10 +9,110 @@ const BULAN_LABELS = [
 
 const fmtRp = (val) => `Rp ${(Number(val) || 0).toLocaleString('id-ID')}`;
 
-export default function PermendagriDpaTree({ data, search = '' }) {
+export default function PermendagriDpaTree({ data, search = '', onUpdateData }) {
   const [expandedNodes, setExpandedNodes] = useState({});
   const [showWarnings, setShowWarnings] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
+
+  const cloneData = () => JSON.parse(JSON.stringify(data || { program: [] }));
+
+  const calcRincianTotal = (koefText, hargaVal, ppnVal) => {
+    const nums = String(koefText || '').match(/\d+(?:[.,]\d+)?/g);
+    if (!nums || nums.length === 0) return null;
+    const multiplier = nums.reduce((acc, n) => acc * (parseFloat(n.replace(',', '.')) || 1), 1);
+    const harga = Number(hargaVal) || 0;
+    const ppn = Number(ppnVal) || 0;
+    return Math.round(multiplier * harga * (1 + ppn / 100));
+  };
+
+  const handleDeleteNode = (type, indices, label) => {
+    if (!onUpdateData) return;
+    if (!confirm(`Hapus ${type} "${label}" dari DPA?`)) return;
+    const next = cloneData();
+    const { pIdx, kIdx, sIdx, rIdx } = indices;
+    if (type === 'Program') {
+      next.program.splice(pIdx, 1);
+    } else if (type === 'Kegiatan') {
+      next.program[pIdx]?.kegiatan?.splice(kIdx, 1);
+    } else if (type === 'Sub Kegiatan') {
+      next.program[pIdx]?.kegiatan?.[kIdx]?.sub_kegiatan?.splice(sIdx, 1);
+    } else if (type === 'Rekening') {
+      const sub = next.program[pIdx]?.kegiatan?.[kIdx]?.sub_kegiatan?.[sIdx];
+      if (sub?.rekening) {
+        sub.rekening.splice(rIdx, 1);
+        sub.jumlah_anggaran_sub_kegiatan = sub.rekening.reduce((s, r) => s + (Number(r.jumlah) || 0), 0);
+      }
+    } else if (type === 'Rincian') {
+      const { pkIdx, kmIdx, ri } = indices;
+      const sub = next.program[pIdx]?.kegiatan?.[kIdx]?.sub_kegiatan?.[sIdx];
+      const rek = sub?.rekening?.[rIdx];
+      const pkt = rek?.paket?.[pkIdx];
+      const komp = pkt?.komponen?.[kmIdx];
+      if (komp?.rincian) {
+        komp.rincian.splice(ri, 1);
+        komp.jumlah = komp.rincian.reduce((s, item) => s + (Number(item.jumlah) || 0), 0);
+        pkt.jumlah = (pkt.komponen || []).reduce((s, k) => s + (Number(k.jumlah) || 0), 0);
+        rek.jumlah = (rek.paket || []).reduce((s, p) => s + (Number(p.jumlah) || 0), 0);
+        if (sub) {
+          sub.jumlah_anggaran_sub_kegiatan = (sub.rekening || []).reduce((s, r) => s + (Number(r.jumlah) || 0), 0);
+        }
+      }
+    }
+    onUpdateData(next);
+  };
+
+  const handleSaveEdit = (e) => {
+    e.preventDefault();
+    if (!onUpdateData || !editTarget) return;
+    const next = cloneData();
+    const { type, pIdx, kIdx, sIdx, rIdx, kode, nama, jumlah } = editTarget;
+    if (type === 'Program' && next.program[pIdx]) {
+      next.program[pIdx].kode = kode.trim();
+      next.program[pIdx].nama = nama.trim();
+    } else if (type === 'Kegiatan' && next.program[pIdx]?.kegiatan?.[kIdx]) {
+      next.program[pIdx].kegiatan[kIdx].kode = kode.trim();
+      next.program[pIdx].kegiatan[kIdx].nama = nama.trim();
+    } else if (type === 'Sub Kegiatan' && next.program[pIdx]?.kegiatan?.[kIdx]?.sub_kegiatan?.[sIdx]) {
+      const sub = next.program[pIdx].kegiatan[kIdx].sub_kegiatan[sIdx];
+      sub.kode = kode.trim();
+      sub.nama = nama.trim();
+      if (jumlah !== '' && !Number.isNaN(Number(jumlah))) {
+        sub.pagu = Number(jumlah);
+      }
+    } else if (type === 'Rekening' && next.program[pIdx]?.kegiatan?.[kIdx]?.sub_kegiatan?.[sIdx]?.rekening?.[rIdx]) {
+      const rek = next.program[pIdx].kegiatan[kIdx].sub_kegiatan[sIdx].rekening[rIdx];
+      rek.kode = kode.trim();
+      rek.uraian = nama.trim();
+      if (jumlah !== '' && !Number.isNaN(Number(jumlah))) {
+        rek.jumlah = Number(jumlah);
+      }
+    } else if (type === 'Rincian') {
+      const { pkIdx, kmIdx, ri, spesifikasi, koefisien_teks, satuan, harga, ppn_persen } = editTarget;
+      const sub = next.program[pIdx]?.kegiatan?.[kIdx]?.sub_kegiatan?.[sIdx];
+      const rek = sub?.rekening?.[rIdx];
+      const pkt = rek?.paket?.[pkIdx];
+      const komp = pkt?.komponen?.[kmIdx];
+      const item = komp?.rincian?.[ri];
+      if (item) {
+        item.uraian = nama.trim();
+        item.spesifikasi = (spesifikasi || '').trim();
+        item.koefisien_teks = (koefisien_teks || '').trim();
+        item.satuan = (satuan || '').trim();
+        item.harga = Number(harga) || 0;
+        item.ppn_persen = Number(ppn_persen) || 0;
+        item.jumlah = Number(jumlah) || 0;
+        komp.jumlah = (komp.rincian || []).reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
+        pkt.jumlah = (pkt.komponen || []).reduce((s, k) => s + (Number(k.jumlah) || 0), 0);
+        rek.jumlah = (rek.paket || []).reduce((s, p) => s + (Number(p.jumlah) || 0), 0);
+        if (sub) {
+          sub.jumlah_anggaran_sub_kegiatan = (sub.rekening || []).reduce((s, r) => s + (Number(r.jumlah) || 0), 0);
+        }
+      }
+    }
+    onUpdateData(next);
+    setEditTarget(null);
+  };
 
   const toggle = (key, defaultOpen = true) => {
     setExpandedNodes((prev) => ({
@@ -201,7 +301,14 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                   <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 shrink-0">{prog.kode}</span>
                   <span className="text-xs font-bold text-slate-800 truncate">{prog.nama}</span>
                 </div>
-                <span className="text-xs font-mono font-bold text-indigo-800 whitespace-nowrap shrink-0">{fmtRp(getProgramTotal(prog))}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-mono font-bold text-indigo-800 whitespace-nowrap">{fmtRp(getProgramTotal(prog))}</span>
+                  {onUpdateData && (
+                    <span className="flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" title="Hapus Program" onClick={() => handleDeleteNode('Program', { pIdx }, prog.nama || prog.kode)} className="p-1 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </span>
+                  )}
+                </div>
               </button>
 
               {pOpen && (prog.kegiatan || []).map((keg, kIdx) => {
@@ -219,7 +326,14 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                         <span className="text-[11px] font-mono font-semibold text-slate-700 shrink-0">{keg.kode}</span>
                         <span className="text-xs font-semibold text-slate-700 truncate">{keg.nama}</span>
                       </div>
-                      <span className="text-xs font-mono font-semibold text-slate-700 whitespace-nowrap shrink-0">{fmtRp(getKegiatanTotal(keg))}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-mono font-semibold text-slate-700 whitespace-nowrap">{fmtRp(getKegiatanTotal(keg))}</span>
+                        {onUpdateData && (
+                          <span className="flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" title="Hapus Kegiatan" onClick={() => handleDeleteNode('Kegiatan', { pIdx, kIdx }, keg.nama || keg.kode)} className="p-1 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                          </span>
+                        )}
+                      </div>
                     </button>
 
                     {kOpen && (keg.sub_kegiatan || []).map((sub, sIdx) => {
@@ -252,9 +366,16 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                                 </div>
                               </div>
                             </button>
-                            <div className="text-right shrink-0">
-                              <div className="text-[10px] text-slate-400 uppercase font-semibold">Pagu Sub Kegiatan</div>
-                              <div className="text-xs font-mono font-bold text-indigo-700">{fmtRp(getSubKegiatanTotal(sub))}</div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="text-right">
+                                <div className="text-[10px] text-slate-400 uppercase font-semibold">Pagu Sub Kegiatan</div>
+                                <div className="text-xs font-mono font-bold text-indigo-700">{fmtRp(getSubKegiatanTotal(sub))}</div>
+                              </div>
+                              {onUpdateData && (
+                                <span className="flex items-center gap-1 ml-1">
+                                  <button type="button" title="Hapus Sub Kegiatan" onClick={() => handleDeleteNode('Sub Kegiatan', { pIdx, kIdx, sIdx }, sub.nama || sub.kode)} className="p-1 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -306,7 +427,14 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                                         <span className="font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">{rek.kode}</span>
                                         <span className="text-xs text-slate-700 truncate">{rek.uraian}</span>
                                       </div>
-                                      <span className="font-mono text-xs font-bold text-slate-800 whitespace-nowrap">{fmtRp(rek.jumlah)}</span>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className="font-mono text-xs font-bold text-slate-800 whitespace-nowrap">{fmtRp(rek.jumlah)}</span>
+                                        {onUpdateData && (
+                                          <span className="flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
+                                            <button type="button" title="Hapus Rekening" onClick={() => handleDeleteNode('Rekening', { pIdx, kIdx, sIdx, rIdx }, rek.uraian || rek.kode)} className="p-1 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                                          </span>
+                                        )}
+                                      </div>
                                     </button>
 
                                     {rOpen && (
@@ -343,11 +471,12 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                                                           <th className="py-1 px-2 text-right">Harga</th>
                                                           <th className="py-1 px-2 text-right">PPN</th>
                                                           <th className="py-1 pl-2 text-right">Jumlah</th>
+                                                          {onUpdateData && <th className="py-1 pl-2 text-right">Aksi</th>}
                                                         </tr>
                                                       </thead>
                                                       <tbody className="divide-y divide-slate-50">
                                                         {komp.rincian.map((r, ri) => (
-                                                          <tr key={ri} className="text-slate-600">
+                                                          <tr key={ri} className="text-slate-600 hover:bg-slate-50/80">
                                                             <td className="py-1 pr-2">
                                                               <div>{r.uraian || '-'}</div>
                                                               {r.spesifikasi && <div className="text-[10px] text-slate-400">Spesifikasi: {r.spesifikasi}</div>}
@@ -357,6 +486,39 @@ export default function PermendagriDpaTree({ data, search = '' }) {
                                                             <td className="py-1 px-2 text-right font-mono whitespace-nowrap">{fmtRp(r.harga)}</td>
                                                             <td className="py-1 px-2 text-right font-mono whitespace-nowrap">{r.ppn_persen ? `${r.ppn_persen}%` : '0%'}</td>
                                                             <td className="py-1 pl-2 text-right font-mono font-semibold text-slate-800 whitespace-nowrap">{fmtRp(r.jumlah)}</td>
+                                                            {onUpdateData && (
+                                                              <td className="py-1 pl-2 text-right whitespace-nowrap">
+                                                                <span className="inline-flex items-center gap-1">
+                                                                  <button
+                                                                    type="button"
+                                                                    title="Edit Uraian / Jumlah / Nilai"
+                                                                    onClick={() => setEditTarget({
+                                                                      type: 'Rincian',
+                                                                      pIdx, kIdx, sIdx, rIdx, pkIdx, kmIdx, ri,
+                                                                      kode: '',
+                                                                      nama: r.uraian || '',
+                                                                      spesifikasi: r.spesifikasi || '',
+                                                                      koefisien_teks: r.koefisien_teks || r.koefisien || '',
+                                                                      satuan: r.satuan || '',
+                                                                      harga: r.harga ?? 0,
+                                                                      ppn_persen: r.ppn_persen ?? 0,
+                                                                      jumlah: r.jumlah ?? 0,
+                                                                    })}
+                                                                    className="p-1 rounded hover:bg-indigo-100 text-slate-400 hover:text-indigo-700"
+                                                                  >
+                                                                    <Pencil className="w-3 h-3" />
+                                                                  </button>
+                                                                  <button
+                                                                    type="button"
+                                                                    title="Hapus Rincian"
+                                                                    onClick={() => handleDeleteNode('Rincian', { pIdx, kIdx, sIdx, rIdx, pkIdx, kmIdx, ri }, r.uraian || 'Rincian')}
+                                                                    className="p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600"
+                                                                  >
+                                                                    <Trash2 className="w-3 h-3" />
+                                                                  </button>
+                                                                </span>
+                                                              </td>
+                                                            )}
                                                           </tr>
                                                         ))}
                                                       </tbody>
@@ -383,6 +545,144 @@ export default function PermendagriDpaTree({ data, search = '' }) {
             </div>
           );
         })
+      )}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEdit} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-slate-800">Edit {editTarget.type}</h4>
+              <button type="button" onClick={() => setEditTarget(null)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {editTarget.type !== 'Rincian' && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Kode</label>
+                <input
+                  type="text"
+                  value={editTarget.kode}
+                  onChange={(e) => setEditTarget({ ...editTarget, kode: e.target.value })}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+            )}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                {editTarget.type === 'Rekening' ? 'Uraian Rekening' : editTarget.type === 'Rincian' ? 'Uraian Objek' : `Nama ${editTarget.type}`}
+              </label>
+              <textarea
+                rows={2}
+                value={editTarget.nama}
+                onChange={(e) => setEditTarget({ ...editTarget, nama: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                required
+              />
+            </div>
+            {editTarget.type === 'Rincian' && (
+              <>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Spesifikasi</label>
+                  <input
+                    type="text"
+                    value={editTarget.spesifikasi || ''}
+                    onChange={(e) => setEditTarget({ ...editTarget, spesifikasi: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Koefisien</label>
+                    <input
+                      type="text"
+                      value={editTarget.koefisien_teks || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const autoTotal = calcRincianTotal(val, editTarget.harga, editTarget.ppn_persen);
+                        setEditTarget({
+                          ...editTarget,
+                          koefisien_teks: val,
+                          ...(autoTotal !== null ? { jumlah: autoTotal } : {}),
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Satuan</label>
+                    <input
+                      type="text"
+                      value={editTarget.satuan || ''}
+                      onChange={(e) => setEditTarget({ ...editTarget, satuan: e.target.value })}
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Harga Satuan (Rp)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTarget.harga ?? 0}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const autoTotal = calcRincianTotal(editTarget.koefisien_teks, val, editTarget.ppn_persen);
+                        setEditTarget({
+                          ...editTarget,
+                          harga: val,
+                          ...(autoTotal !== null ? { jumlah: autoTotal } : {}),
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">PPN (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTarget.ppn_persen ?? 0}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const autoTotal = calcRincianTotal(editTarget.koefisien_teks, editTarget.harga, val);
+                        setEditTarget({
+                          ...editTarget,
+                          ppn_persen: val,
+                          ...(autoTotal !== null ? { jumlah: autoTotal } : {}),
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+            {(editTarget.type === 'Rekening' || editTarget.type === 'Sub Kegiatan' || editTarget.type === 'Rincian') && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  {editTarget.type === 'Rincian' ? 'Nilai Anggaran / Jumlah (Rp)' : 'Jumlah / Pagu (Rp)'}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editTarget.jumlah}
+                  onChange={(e) => setEditTarget({ ...editTarget, jumlah: e.target.value })}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditTarget(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl">
+                Batal
+              </button>
+              <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl">
+                Simpan Perubahan
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

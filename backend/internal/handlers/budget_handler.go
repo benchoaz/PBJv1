@@ -47,6 +47,14 @@ func corsJSON(w http.ResponseWriter) {
 
 // SaveDpaAccounts saves parsed DPA results to the database permanently
 // POST /api/dpa/accounts/save
+func normalizeSatkerID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if idx := strings.Index(raw, ","); idx != -1 {
+		raw = strings.TrimSpace(raw[:idx])
+	}
+	return raw
+}
+
 func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) {
 	var req models.SaveDpaAccountsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -54,9 +62,9 @@ func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	satkerID := req.SatkerID
+	satkerID := normalizeSatkerID(req.SatkerID)
 	if satkerID == "" {
-		satkerID = r.Header.Get("X-User-Satker")
+		satkerID = normalizeSatkerID(r.Header.Get("X-User-Satker"))
 	}
 	if satkerID == "" {
 		http.Error(w, "satker_id wajib diisi", http.StatusBadRequest)
@@ -162,9 +170,9 @@ func (h *BudgetHandler) SaveDpaAccounts(w http.ResponseWriter, r *http.Request) 
 // GetDpaAccounts returns saved DPA accounts for a satker + tahun
 // GET /api/dpa/accounts?satker_id=xxx&tahun=2026
 func (h *BudgetHandler) GetDpaAccounts(w http.ResponseWriter, r *http.Request) {
-	satkerID := r.URL.Query().Get("satker_id")
+	satkerID := normalizeSatkerID(r.URL.Query().Get("satker_id"))
 	if satkerID == "" {
-		satkerID = r.Header.Get("X-User-Satker")
+		satkerID = normalizeSatkerID(r.Header.Get("X-User-Satker"))
 	}
 	tahunStr := r.URL.Query().Get("tahun")
 	tahun, _ := strconv.Atoi(tahunStr)
@@ -210,6 +218,100 @@ func (h *BudgetHandler) DeleteDpaAccount(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
 		"message": "Rekening DPA berhasil dihapus dari Bank DPA Satker",
+	})
+}
+
+// UpdateRakAccount updates a single RAK/RKA account (kode_rekening, uraian, anggaran_tahun, monthly plan)
+// PUT /api/rak/accounts/{id}
+func (h *BudgetHandler) UpdateRakAccount(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseUint(idStr, 10, 64)
+	if err != nil || id == 0 {
+		http.Error(w, "ID rekening RAK tidak valid", http.StatusBadRequest)
+		return
+	}
+
+	var acc models.RkaAccount
+	if err := h.DB.First(&acc, id).Error; err != nil {
+		http.Error(w, "Rekening RAK tidak ditemukan", http.StatusNotFound)
+		return
+	}
+
+	var req struct {
+		KodeRekening  *string `json:"kode_rekening"`
+		Uraian        *string `json:"uraian"`
+		AnggaranTahun *int64  `json:"anggaran_tahun"`
+		BulanJan      *int64  `json:"bulan_jan"`
+		BulanFeb      *int64  `json:"bulan_feb"`
+		BulanMar      *int64  `json:"bulan_mar"`
+		BulanApr      *int64  `json:"bulan_apr"`
+		BulanMei      *int64  `json:"bulan_mei"`
+		BulanJun      *int64  `json:"bulan_jun"`
+		BulanJul      *int64  `json:"bulan_jul"`
+		BulanAgs      *int64  `json:"bulan_ags"`
+		BulanSep      *int64  `json:"bulan_sep"`
+		BulanOkt      *int64  `json:"bulan_okt"`
+		BulanNov      *int64  `json:"bulan_nov"`
+		BulanDes      *int64  `json:"bulan_des"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Format JSON tidak valid", http.StatusBadRequest)
+		return
+	}
+
+	if req.KodeRekening != nil {
+		acc.KodeRekening = strings.TrimSpace(*req.KodeRekening)
+	}
+	if req.Uraian != nil {
+		acc.Uraian = strings.TrimSpace(*req.Uraian)
+	}
+	if req.AnggaranTahun != nil {
+		acc.AnggaranTahun = *req.AnggaranTahun
+	}
+	if req.BulanJan != nil { acc.BulanJan = *req.BulanJan }
+	if req.BulanFeb != nil { acc.BulanFeb = *req.BulanFeb }
+	if req.BulanMar != nil { acc.BulanMar = *req.BulanMar }
+	if req.BulanApr != nil { acc.BulanApr = *req.BulanApr }
+	if req.BulanMei != nil { acc.BulanMei = *req.BulanMei }
+	if req.BulanJun != nil { acc.BulanJun = *req.BulanJun }
+	if req.BulanJul != nil { acc.BulanJul = *req.BulanJul }
+	if req.BulanAgs != nil { acc.BulanAgs = *req.BulanAgs }
+	if req.BulanSep != nil { acc.BulanSep = *req.BulanSep }
+	if req.BulanOkt != nil { acc.BulanOkt = *req.BulanOkt }
+	if req.BulanNov != nil { acc.BulanNov = *req.BulanNov }
+	if req.BulanDes != nil { acc.BulanDes = *req.BulanDes }
+
+	if err := h.DB.Save(&acc).Error; err != nil {
+		http.Error(w, "Gagal memperbarui rekening RAK: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	corsJSON(w)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"account": acc,
+	})
+}
+
+// DeleteRakAccount permanently removes a saved RAK/RKA account
+// DELETE /api/rak/accounts/{id}
+func (h *BudgetHandler) DeleteRakAccount(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseUint(idStr, 10, 64)
+	if err != nil || id == 0 {
+		http.Error(w, "ID rekening RAK tidak valid", http.StatusBadRequest)
+		return
+	}
+
+	if err := h.DB.Delete(&models.RkaAccount{}, id).Error; err != nil {
+		http.Error(w, "Gagal menghapus rekening RAK: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	corsJSON(w)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"message": "Rekening RAK berhasil dihapus",
 	})
 }
 

@@ -139,7 +139,7 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
   // or when MAK + Pagu + Uraian all match strongly.
   const hasStrictSubGiat = sirupCodes.subCode
     ? (accCodes.subCode
-        ? (accCodes.subCode === sirupCodes.subCode)
+        ? (accCodes.subCode === sirupCodes.subCode || subNameMatched)
         : (subNameMatched || (hasCocokMak && hasPaguSama && hasCocokUraian)))
     : (reasons.includes('Cocok Sub Kegiatan') || subNameMatched);
   const isStrictRecommended = hasCocokMak && hasPaguSama && hasStrictSubGiat && hasCocokUraian;
@@ -325,6 +325,101 @@ export default function Step2UploadDPA() {
       if (res.ok) {
         setDpaSavedOk(true);
         fetchBankDpaAccounts(false);
+
+        // Sinkronkan juga ke Master DPA Induk (master_dpa_permendagri) agar langsung muncul di Dashboard Master RAK
+        try {
+          const permKey = `master_dpa_permendagri_${satker}_${activeYear}`;
+          let permData = { success: true, program: [] };
+          const permRes = await fetch(`/api/settings/${permKey}`);
+          if (permRes.ok) {
+            const permSetting = await permRes.json();
+            if (permSetting?.value) {
+              const parsed = JSON.parse(permSetting.value);
+              if (Array.isArray(parsed?.program)) permData = parsed;
+            }
+          }
+
+          const splitCodeName = (raw, fallbackCode, fallbackName) => {
+            const str = String(raw || '').trim();
+            const m = str.match(/^([\d.]+)\s*[-–:]\s*(.+)$/);
+            if (m) return { kode: m[1].trim(), nama: m[2].trim() };
+            return { kode: fallbackCode, nama: str || fallbackName };
+          };
+
+          for (const acc of accounts) {
+            const progInfo = splitCodeName(acc.program || packageMetadata?.program, '0.00.00', 'Program (Upload Step 2)');
+            const kegInfo = splitCodeName(acc.kegiatan || packageMetadata?.kegiatan, '0.00.00.0.00', 'Kegiatan (Upload Step 2)');
+            const subRaw = acc.sub_kegiatan || (packageMetadata?.nomor_sub_kegiatan ? `${packageMetadata.nomor_sub_kegiatan} - ${packageMetadata?.sub_kegiatan || ''}` : (packageMetadata?.sub_kegiatan || ''));
+            const subInfo = splitCodeName(subRaw, packageMetadata?.nomor_sub_kegiatan || '0.00.00.0.00.0000', 'Sub Kegiatan (Upload Step 2)');
+
+            let prog = permData.program.find((p) => p.kode === progInfo.kode || p.nama === progInfo.nama);
+            if (!prog) {
+              prog = { kode: progInfo.kode, nama: progInfo.nama, kegiatan: [] };
+              permData.program.push(prog);
+            }
+            let keg = (prog.kegiatan || []).find((k) => k.kode === kegInfo.kode || k.nama === kegInfo.nama);
+            if (!keg) {
+              keg = { kode: kegInfo.kode, nama: kegInfo.nama, sub_kegiatan: [] };
+              prog.kegiatan.push(keg);
+            }
+            let sub = (keg.sub_kegiatan || []).find((s) => s.kode === subInfo.kode || s.nama === subInfo.nama);
+            if (!sub) {
+              sub = {
+                kode: subInfo.kode,
+                nama: subInfo.nama,
+                sumber_pendanaan: acc.sumber_dana ? [acc.sumber_dana] : [],
+                rekening: [],
+              };
+              keg.sub_kegiatan.push(sub);
+            }
+
+            const items = (rincianData[acc.account] || []).map((item) => ({
+              uraian: item.nama || '',
+              spesifikasi: '',
+              koefisien_teks: `${item.volume || 1} ${item.satuan || ''}`.trim(),
+              satuan: item.satuan || '',
+              harga: Number(item.harga_satuan) || 0,
+              ppn_persen: 0,
+              jumlah: Number(item.harga_total) || 0,
+            }));
+            const rekJumlah = Number(acc.pagu) || items.reduce((s, it) => s + it.jumlah, 0);
+            const newRek = {
+              kode: acc.account,
+              uraian: acc.name || '',
+              jumlah: rekJumlah,
+              paket: [
+                {
+                  nama: fileName || 'DPA (Upload Step 2)',
+                  sumber_dana: acc.sumber_dana || packageMetadata?.sumber_dana || '',
+                  jumlah: rekJumlah,
+                  komponen: [
+                    {
+                      nama: acc.name || 'Rincian',
+                      jumlah: rekJumlah,
+                      rincian: items,
+                    },
+                  ],
+                },
+              ],
+            };
+
+            const existingIdx = (sub.rekening || []).findIndex((r) => r.kode === acc.account);
+            if (existingIdx >= 0) {
+              sub.rekening[existingIdx] = newRek;
+            } else {
+              sub.rekening.push(newRek);
+            }
+            sub.jumlah_anggaran_sub_kegiatan = sub.rekening.reduce((s, r) => s + (Number(r.jumlah) || 0), 0);
+          }
+
+          await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: permKey, value: JSON.stringify(permData) }),
+          });
+        } catch (syncErr) {
+          console.warn('Non-blocking: gagal sinkron ke Master DPA Permendagri:', syncErr);
+        }
       }
     } catch (err) {
       console.error('Error saving DPA to DB:', err);
