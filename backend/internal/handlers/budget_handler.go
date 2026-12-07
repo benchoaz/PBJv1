@@ -231,28 +231,28 @@ func (h *BudgetHandler) UpdateRakAccount(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var acc models.RkaAccount
+	var acc models.BudgetAccount
 	if err := h.DB.First(&acc, id).Error; err != nil {
 		http.Error(w, "Rekening RAK tidak ditemukan", http.StatusNotFound)
 		return
 	}
 
 	var req struct {
-		KodeRekening  *string `json:"kode_rekening"`
-		Uraian        *string `json:"uraian"`
-		AnggaranTahun *int64  `json:"anggaran_tahun"`
-		BulanJan      *int64  `json:"bulan_jan"`
-		BulanFeb      *int64  `json:"bulan_feb"`
-		BulanMar      *int64  `json:"bulan_mar"`
-		BulanApr      *int64  `json:"bulan_apr"`
-		BulanMei      *int64  `json:"bulan_mei"`
-		BulanJun      *int64  `json:"bulan_jun"`
-		BulanJul      *int64  `json:"bulan_jul"`
-		BulanAgs      *int64  `json:"bulan_ags"`
-		BulanSep      *int64  `json:"bulan_sep"`
-		BulanOkt      *int64  `json:"bulan_okt"`
-		BulanNov      *int64  `json:"bulan_nov"`
-		BulanDes      *int64  `json:"bulan_des"`
+		KodeRekening  *string  `json:"kode_rekening"`
+		Uraian        *string  `json:"uraian"`
+		AnggaranTahun *float64 `json:"anggaran_tahun"`
+		BulanJan      *float64 `json:"bulan_jan"`
+		BulanFeb      *float64 `json:"bulan_feb"`
+		BulanMar      *float64 `json:"bulan_mar"`
+		BulanApr      *float64 `json:"bulan_apr"`
+		BulanMei      *float64 `json:"bulan_mei"`
+		BulanJun      *float64 `json:"bulan_jun"`
+		BulanJul      *float64 `json:"bulan_jul"`
+		BulanAgs      *float64 `json:"bulan_ags"`
+		BulanSep      *float64 `json:"bulan_sep"`
+		BulanOkt      *float64 `json:"bulan_okt"`
+		BulanNov      *float64 `json:"bulan_nov"`
+		BulanDes      *float64 `json:"bulan_des"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Format JSON tidak valid", http.StatusBadRequest)
@@ -303,7 +303,7 @@ func (h *BudgetHandler) DeleteRakAccount(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := h.DB.Delete(&models.RkaAccount{}, id).Error; err != nil {
+	if err := h.DB.Delete(&models.BudgetAccount{}, id).Error; err != nil {
 		http.Error(w, "Gagal menghapus rekening RAK: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
