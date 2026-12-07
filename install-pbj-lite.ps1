@@ -133,6 +133,8 @@ Ensure-GoPortable
 if (Test-Path "$RepoDir\.git") {
     Write-Host "  Memeriksa pembaruan kode terbaru (git pull)..." -ForegroundColor DarkYellow
     Push-Location $RepoDir
+    $prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     try {
         $branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
         if ($branch) {
@@ -144,6 +146,7 @@ if (Test-Path "$RepoDir\.git") {
             }
         }
     } finally {
+        $ErrorActionPreference = $prevErrorAction
         Pop-Location
     }
 }
@@ -203,7 +206,13 @@ if (-not $pgRunning) {
     Start-Process -FilePath "$pgRoot\bin\pg_ctl.exe" -ArgumentList "-D `"$pgData`" -l `"$RepoDir\logs\postgres-lite.log`" -o `"-p $pgPort`" start" -WindowStyle Hidden -Wait
     Start-Sleep -Seconds 2
 }
-$dbExists = (& "$pgRoot\bin\psql.exe" -h 127.0.0.1 -p $pgPort -U postgres -d postgres -w -tAc "SELECT 1 FROM pg_database WHERE datname='pbj'" 2>$null)
+$prevErrorAction = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $dbExists = (& "$pgRoot\bin\psql.exe" -h 127.0.0.1 -p $pgPort -U postgres -d postgres -w -tAc "SELECT 1 FROM pg_database WHERE datname='pbj'" 2>$null)
+} finally {
+    $ErrorActionPreference = $prevErrorAction
+}
 if ($dbExists -ne "1") {
     & "$pgRoot\bin\createdb.exe" -h 127.0.0.1 -p $pgPort -U postgres -w pbj | Out-Null
     Write-Host "  [OK] Database 'pbj' dibuat." -ForegroundColor Green
