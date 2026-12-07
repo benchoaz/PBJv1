@@ -405,6 +405,15 @@ if (-not (Wait-TcpPort -Port 3000 -TimeoutSeconds 1)) {
     $pids["pbjApi"] = $pApi.Id
 }
 
+# 5. Start Bot Telegram Service (port 3002 untuk config AI)
+if ((Test-Path "$RepoDir\bot-service\src\index.js") -and (-not (Wait-TcpPort -Port 3002 -TimeoutSeconds 1))) {
+    Write-Host "[5/5] Menyalakan Bot Telegram Service..." -ForegroundColor Yellow
+    $pBot = Start-Process -FilePath "node" -ArgumentList "src/index.js" `
+        -WorkingDirectory "$RepoDir\bot-service" -WindowStyle Hidden `
+        -RedirectStandardOutput "$RepoDir\logs\bot-service.log" -RedirectStandardError "$RepoDir\logs\bot-service.err.log" -PassThru
+    $pids["botService"] = $pBot.Id
+}
+
 $pids | ConvertTo-Json | Set-Content -Path $pidsFile -Encoding UTF8
 
 if (Wait-TcpPort -Port 3000 -TimeoutSeconds 15) {

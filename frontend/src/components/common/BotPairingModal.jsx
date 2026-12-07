@@ -48,8 +48,27 @@ export default function BotPairingModal({ user, onClose }) {
       if (!res.ok) throw new Error(data.error || `Gagal membuat token QR (${res.status})`);
       setPairData(data);
       if (data.bot_username) setBotUsernameInput(data.bot_username);
-      if (data.deep_link) {
-        const img = await QRCode.toDataURL(data.deep_link, { width: 220, margin: 2 });
+      let deepLink = data.deep_link;
+      if (!deepLink && data.pair_token) {
+        for (const cfgUrl of ['http://localhost:3002/api/bot-ai-config', 'http://127.0.0.1:3002/api/bot-ai-config']) {
+          try {
+            const cfgRes = await fetch(cfgUrl);
+            if (cfgRes.ok) {
+              const cfg = await cfgRes.json();
+              if (cfg.botUsername) {
+                setBotUsernameInput(cfg.botUsername);
+                deepLink = `https://t.me/${cfg.botUsername}?start=${data.pair_token}`;
+                break;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (deepLink) {
+        setPairData({ ...data, deep_link: deepLink });
+        const img = await QRCode.toDataURL(deepLink, { width: 220, margin: 2 });
         setQrUrl(img);
       } else {
         setQrUrl('');
@@ -64,6 +83,24 @@ export default function BotPairingModal({ user, onClose }) {
   useEffect(() => {
     generateQr();
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id || isLinked) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/users/${user.id}`);
+        if (!res.ok) return;
+        const u = await res.json();
+        if (u?.telegramId) {
+          setIsLinked(true);
+          if (typeof onClose === 'function') onClose();
+        }
+      } catch {
+        // ignore polling error
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [user?.id, isLinked, onClose]);
 
   const handleSaveBotUsername = async (e) => {
     e.preventDefault();

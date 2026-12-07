@@ -196,6 +196,77 @@ const SAMPLE_DOCUMENTS = [
 export default function OcrApiKeyManager() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('manager');
+  const [botAiKey, setBotAiKey] = useState('');
+  const [botAiModel, setBotAiModel] = useState('gpt-4o-mini');
+  const [botAiUrl, setBotAiUrl] = useState('https://api.openai.com/v1/chat/completions');
+  const [botAiStatus, setBotAiStatus] = useState({ hasKey: false, maskedKey: '', updatedAt: null, message: '' });
+  const [botAiSaving, setBotAiSaving] = useState(false);
+
+  const BOT_CONFIG_ENDPOINTS = [
+    (import.meta?.env?.VITE_BOT_CONFIG_URL || 'http://localhost:3002') + '/api/bot-ai-config',
+    'http://127.0.0.1:3002/api/bot-ai-config',
+  ];
+
+  const fetchBotConfig = async (options) => {
+    let lastErr;
+    for (const url of BOT_CONFIG_ENDPOINTS) {
+      try {
+        return await fetch(url, options);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr;
+  };
+
+  const loadBotAiConfig = async () => {
+    try {
+      const res = await fetchBotConfig();
+      if (!res.ok) return;
+      const data = await res.json();
+      setBotAiModel(data.model || 'gpt-4o-mini');
+      setBotAiUrl(data.apiUrl || 'https://api.openai.com/v1/chat/completions');
+      setBotAiStatus({ hasKey: !!data.hasKey, maskedKey: data.maskedKey || '', updatedAt: data.updatedAt, message: '' });
+    } catch {
+      // Bot service mungkin belum aktif di localhost:3002
+    }
+  };
+
+  useEffect(() => {
+    loadBotAiConfig();
+  }, []);
+
+  const handleSaveBotAiConfig = async () => {
+    setBotAiSaving(true);
+    try {
+      const res = await fetchBotConfig({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'openai',
+          apiKey: botAiKey,
+          model: botAiModel,
+          apiUrl: botAiUrl,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Gagal menyimpan');
+      setBotAiKey('');
+      setBotAiStatus({
+        hasKey: !!data.hasKey,
+        maskedKey: data.maskedKey || '',
+        updatedAt: data.updatedAt,
+        message: '✅ API Key Bot Telegram berhasil disimpan & langsung aktif!',
+      });
+    } catch (err) {
+      setBotAiStatus((prev) => ({
+        ...prev,
+        message: `❌ Gagal terhubung ke bot-service (${err.message}). Pastikan bot-service berjalan.`,
+      }));
+    } finally {
+      setBotAiSaving(false);
+    }
+  };
   const [apiKeys, setApiKeys] = useState({});
   const [inputKeys, setInputKeys] = useState({});
   const [testResults, setTestResults] = useState({});
@@ -516,7 +587,83 @@ export default function OcrApiKeyManager() {
           Simulator SandBox
           {activeTab === 'simulator' && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-slate-900"></span>}
         </button>
+        <button
+          onClick={() => setActiveTab('telegram_bot')}
+          className={`pb-3 text-sm font-medium transition-colors relative ${activeTab === 'telegram_bot' ? 'text-indigo-700' : 'text-slate-400 hover:text-slate-600'}`}
+        >
+          🤖 AI Bot Telegram
+          {activeTab === 'telegram_bot' && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-600"></span>}
+        </button>
       </div>
+
+      {/* TAB CONTENT 3: AI BOT TELEGRAM (TERPISAH DARI OCR) */}
+      {activeTab === 'telegram_bot' && (
+        <div className="space-y-6 bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+          <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-4 text-xs text-indigo-900 leading-relaxed">
+            <span className="font-bold">Khusus Percakapan AI Bot Telegram</span> — Pengaturan ini <strong>terpisah</strong> dari API Key Pemindai Dokumen (OCR). API Key yang disimpan di sini langsung digunakan oleh <code>bot-service</code> untuk menjawab pertanyaan natural, konsultasi Sub Kegiatan, No. SIRUP, dan anggaran di Telegram.
+          </div>
+
+          <div className="flex items-center justify-between text-xs bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3">
+            <span className="text-slate-600 font-medium">Status API Key Bot saat ini:</span>
+            {botAiStatus.hasKey ? (
+              <span className="font-bold text-emerald-600">Terhubung ({botAiStatus.maskedKey})</span>
+            ) : (
+              <span className="font-bold text-amber-600">Belum diatur</span>
+            )}
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">API Key AI (OpenAI / Compatible)</label>
+              <input
+                type="password"
+                value={botAiKey}
+                onChange={(e) => setBotAiKey(e.target.value)}
+                placeholder={botAiStatus.hasKey ? 'Masukkan key baru jika ingin mengganti...' : 'sk-proj-...'}
+                className="w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Model AI</label>
+                <input
+                  type="text"
+                  value={botAiModel}
+                  onChange={(e) => setBotAiModel(e.target.value)}
+                  placeholder="gpt-4o-mini"
+                  className="w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Endpoint Chat Completions</label>
+                <input
+                  type="text"
+                  value={botAiUrl}
+                  onChange={(e) => setBotAiUrl(e.target.value)}
+                  placeholder="https://api.openai.com/v1/chat/completions"
+                  className="w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            {botAiStatus.message && (
+              <div className="text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+                {botAiStatus.message}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSaveBotAiConfig}
+              disabled={botAiSaving || !botAiKey.trim()}
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+            >
+              {botAiSaving ? 'Menyimpan...' : 'Simpan API Key Bot Telegram'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* TAB CONTENT 1: MANAGER */}
       {activeTab === 'manager' && (

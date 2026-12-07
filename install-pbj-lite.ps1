@@ -238,7 +238,7 @@ if ($SkipBuildIfPresent -and (Test-Path "$RepoDir\frontend\dist\index.html")) {
     Write-Host "  [SKIP] frontend\dist sudah tersedia." -ForegroundColor Green
 } else {
     Push-Location "$RepoDir\frontend"
-    if (-not (Test-Path "node_modules")) {
+    if (-not (Test-Path "node_modules\.bin\vite.cmd")) {
         npm install --no-audit --no-fund
     }
     $env:NODE_OPTIONS = "--max-old-space-size=1536"

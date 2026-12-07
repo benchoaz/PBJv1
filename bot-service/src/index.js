@@ -2,7 +2,8 @@ require('dotenv').config();
 const { Bot, InlineKeyboard } = require('grammy');
 const { getSession, lockSession } = require('./sessionStore');
 const apiClient = require('./apiClient');
-const { detectIntent } = require('./aiRouter');
+const { detectIntent, askAiActivityRecommendation } = require('./aiRouter');
+const { startConfigServer, setBotUsername } = require('./aiConfigStore');
 const { handlePickSirup, handleRunSurvey } = require('./ppkFlow');
 const { handleSendToPP, handleOpenProject, handleGeneratePdfZip, handleMarkComplete } = require('./ppFlow');
 
@@ -38,6 +39,45 @@ function extractSearchKeywords(rawQuery) {
     expanded.add('komputer');
   }
   return Array.from(expanded);
+}
+
+function getTimeGreeting() {
+  const hour = new Date().getHours();
+  if (hour >= 4 && hour < 11) return 'Selamat pagi';
+  if (hour >= 11 && hour < 15) return 'Selamat siang';
+  if (hour >= 15 && hour < 18) return 'Selamat sore';
+  return 'Selamat malam';
+}
+
+function buildRoleKeyboard(role) {
+  const kb = new InlineKeyboard();
+  const r = String(role || '').toUpperCase();
+  if (r === 'PPK') {
+    kb.text('📦 Cek Paket SIRUP', 'quick_cmd:paket').text('🏢 Ganti OPD', 'quick_cmd:opd').row();
+  } else if (r === 'PP') {
+    kb.text('📥 Paket Masuk', 'quick_cmd:masuk').text('🏢 Ganti OPD', 'quick_cmd:opd').row();
+  } else if (r === 'ADMIN') {
+    kb.text('🩺 Cek Status Sistem', 'quick_cmd:status').text('📦 Cek Paket', 'quick_cmd:paket').row();
+  }
+  kb.text('🔒 Kunci Sesi', 'quick_cmd:kunci');
+  return kb;
+}
+
+async function sendHumanWelcome(ctx, user, prefix = '🔓 Sesi aktif!') {
+  const greeting = getTimeGreeting();
+  const role = String(user?.role || 'USER').toUpperCase();
+  const dept = user?.department ? ` — ${user.department}` : '';
+  const roleHint =
+    role === 'PPK'
+      ? 'Anda bisa langsung ketik kebutuhan belanja (misal: _"Mau servis komputer 5 unit"_) atau pilih menu di bawah:'
+      : role === 'PP'
+      ? 'Anda bisa langsung cek paket masuk dari PPK atau pilih menu di bawah:'
+      : 'Anda masuk sebagai Admin. Silakan pantau sistem atau pilih menu di bawah:';
+
+  await ctx.reply(
+    `${prefix}\n\n${greeting}, *${user?.name || 'Bapak/Ibu'}*! 👋\nPeran terverifikasi: *${role}*${dept}\n\n${roleHint}`,
+    { parse_mode: 'Markdown', reply_markup: buildRoleKeyboard(role) }
+  );
 }
 
 function formatRp(num) {
@@ -135,9 +175,7 @@ async function handleAuthInput(ctx, sess, text) {
       sess.user = res;
       sess.unlocked = true;
       sess.authStep = 'READY';
-      await ctx.reply(
-        `🔓 Sesi tersambung kembali! Halo ${res.name} (${res.role} — ${res.department}).\nSilakan lanjutkan percakapan atau ketik /paket.`
-      );
+      await sendHumanWelcome(ctx, res, '🔓 Verifikasi OTP berhasil!');
     } catch (err) {
       await ctx.reply('❌ ' + (err.response?.data?.error || err.message) + '\nKetik /kirim_ulang untuk minta OTP baru, atau scan QR ulang di propbj.web.id.');
     }
@@ -153,10 +191,7 @@ async function handleAuthInput(ctx, sess, text) {
       await apiClient.setPin(sess.telegramId, text);
       sess.unlocked = true;
       sess.authStep = 'READY';
-      await ctx.reply(
-        `🔓 PIN berhasil dibuat & sesi aktif!\n\nHalo *${sess.user.name}* (${sess.user.role} — ${sess.user.department}).\nKetik kebutuhan belanja Anda atau gunakan /paket, /masuk, /status, /kunci.`,
-        { parse_mode: 'Markdown' }
-      );
+      await sendHumanWelcome(ctx, sess.user, '🔓 PIN berhasil dibuat & sesi aktif!');
     } catch (err) {
       await ctx.reply('❌ ' + (err.response?.data?.error || err.message));
     }
@@ -173,10 +208,7 @@ async function handleAuthInput(ctx, sess, text) {
       sess.user = res;
       sess.unlocked = true;
       sess.authStep = 'READY';
-      await ctx.reply(
-        `🔓 Selamat datang kembali, *${res.name}* (${res.role}).\nKetik kebutuhan belanja atau gunakan /paket, /masuk, /status, /kunci.`,
-        { parse_mode: 'Markdown' }
-      );
+      await sendHumanWelcome(ctx, res, '🔓 Selamat datang kembali!');
     } catch (err) {
       await ctx.reply('❌ ' + (err.response?.data?.error || err.message));
     }
@@ -196,6 +228,28 @@ async function handleToolExecution(ctx, sess, intent) {
   }
   const activeSatkerId = getActiveSatkerId(sess);
   const year = new Date().getFullYear();
+
+  if (intent.tool === 'recommend_activity') {
+    const question = intent.args?.question || '';
+    const [sirupData, dpaData] = await Promise.all([
+      apiClient.getSavedSirup(activeSatkerId, year).catch(() => []),
+      apiClient.getDpaAccounts(activeSatkerId, year).catch(() => []),
+    ]);
+    const sirupList = Array.isArray(sirupData?.packages) ? sirupData.packages : (Array.isArray(sirupData) ? sirupData : []);
+    const dpaList = Array.isArray(dpaData?.accounts) ? dpaData.accounts : (Array.isArray(dpaData) ? dpaData : []);
+
+    const rec = await askAiActivityRecommendation(question, sirupList, dpaList);
+    const kb = new InlineKeyboard();
+    (rec.matchedKodes || []).forEach((kode, idx) => {
+      kb.text(`📦 Pilih RUP ${kode}`, `pick_sirup:${kode}`);
+      if (idx % 2 === 1) kb.row();
+    });
+    await ctx.reply(rec.text, {
+      parse_mode: 'Markdown',
+      ...(rec.matchedKodes?.length ? { reply_markup: kb } : {}),
+    });
+    return;
+  }
 
   if (intent.tool === 'list_sirup_packages') {
     const rawQuery = (intent.args?.query || '').trim();
@@ -408,10 +462,11 @@ bot.on('message:text', async (ctx) => {
   if (!ok) return;
 
   try {
+    await ctx.replyWithChatAction('typing').catch(() => {});
     const intent = await detectIntent(text, sess.user?.role, sess);
     await handleToolExecution(ctx, sess, intent);
   } catch (err) {
-    await ctx.reply('⚠️ Terjadi kesalahan: ' + (err.response?.data?.error || err.message));
+    await ctx.reply('⚠️ Maaf, terjadi kendala saat memproses permintaan Anda: ' + (err.response?.data?.error || err.message));
   }
 });
 
@@ -449,12 +504,31 @@ bot.on('callback_query:data', async (ctx) => {
   } else if (data.startsWith('pp_done:')) {
     const projId = data.split(':')[1];
     await handleMarkComplete(ctx, sess, projId);
+  } else if (data === 'quick_cmd:kunci') {
+    lockSession(ctx.from.id);
+    await ctx.reply('🔒 Sesi Anda telah dikunci. Ketik pesan apa saja untuk membuka kembali.');
+  } else if (data === 'quick_cmd:opd') {
+    await promptSatkerPicker(ctx, sess);
+  } else if (data.startsWith('quick_cmd:')) {
+    const cmd = data.split(':')[1];
+    await ctx.replyWithChatAction('typing').catch(() => {});
+    const intent = await detectIntent('/' + cmd, sess.user?.role, sess);
+    await handleToolExecution(ctx, sess, intent);
   }
 });
 
-bot.catch((err) => {
+bot.catch(async (err) => {
   console.error('Bot error:', err.message);
+  if (err.ctx && err.ctx.reply) {
+    await err.ctx.reply('⚠️ Maaf, sistem sedang mengalami gangguan sesaat. Silakan coba lagi beberapa detik lagi.').catch(() => {});
+  }
 });
 
-bot.start();
+startConfigServer();
+bot.api.getMe().then((me) => {
+  if (me?.username) setBotUsername(me.username);
+}).catch(() => {});
+bot.start().catch((err) => {
+  console.error('Bot polling error:', err.message);
+});
 console.log('PBJv1 Telegram Bot Service started');

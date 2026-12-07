@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { getBotAiConfig } = require('./aiConfigStore');
 
 const TOOLS = [
   {
@@ -82,6 +83,20 @@ const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'recommend_activity',
+      description: 'Rekomendasikan kegiatan, sub kegiatan, nomor SIRUP, dan anggaran yang paling tepat untuk suatu acara atau kebutuhan.',
+      parameters: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'Pertanyaan atau deskripsi acara/kegiatan dari user' },
+        },
+        required: ['question'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'check_system_status',
       description: 'Periksa status layanan sistem PBJv1 (API, Survey Service) untuk Admin/monitoring.',
       parameters: { type: 'object', properties: {} },
@@ -97,6 +112,9 @@ async function detectIntent(text, userRole, sess = null) {
   const lower = clean.toLowerCase();
 
   // Deterministic fast paths
+  if (/\b(acara|kegiatan apa|sub\s*kegiatan|sub\s*giat apa|pakai anggaran|rekomendasi kegiatan)\b/i.test(lower)) {
+    return { tool: 'recommend_activity', args: { question: clean } };
+  }
   if (lower.startsWith('/paket') || /\b(belanja|butuh|pengadaan|paket|sirup|cari|mau beli|servis|sub giat|aset)\b/i.test(lower)) {
     return { tool: 'list_sirup_packages', args: { query: clean.replace(/^\/paket\s*/i, '') } };
   }
@@ -133,8 +151,9 @@ async function detectIntent(text, userRole, sess = null) {
     return { tool: 'check_system_status', args: {} };
   }
 
-  const aiKey = process.env.AI_API_KEY;
-  const aiUrl = process.env.AI_API_URL || 'https://api.openai.com/v1/chat/completions';
+  const cfg = getBotAiConfig();
+  const aiKey = cfg.apiKey;
+  const aiUrl = cfg.apiUrl || 'https://api.openai.com/v1/chat/completions';
   if (!aiKey) {
     const tip = lower.startsWith('/')
       ? `Perintah "${clean}" tidak dikenali.\n`
@@ -159,7 +178,7 @@ async function detectIntent(text, userRole, sess = null) {
     const { data } = await axios.post(
       aiUrl,
       {
-        model: process.env.AI_MODEL || 'gpt-4o-mini',
+        model: cfg.model || 'gpt-4o-mini',
         messages: [
           {
             role: 'system',
@@ -194,4 +213,66 @@ async function detectIntent(text, userRole, sess = null) {
   }
 }
 
-module.exports = { detectIntent, TOOLS };
+async function askAiActivityRecommendation(question, sirupList = [], dpaList = []) {
+  const cfg = getBotAiConfig();
+  const aiKey = cfg.apiKey;
+  const aiUrl = cfg.apiUrl || 'https://api.openai.com/v1/chat/completions';
+
+  const compactSirup = (sirupList || []).slice(0, 25).map((s) => ({
+    kodeRup: s.kodeRup || s.kode_rup || s.id,
+    namaPaket: s.namaPaket || s.nama_paket || s.name || '-',
+    pagu: s.pagu || s.jumlahPagu || 0,
+    subKegiatan: s.subKegiatan || s.sub_kegiatan || '',
+  }));
+
+  const compactDpa = (dpaList || []).slice(0, 20).map((d) => ({
+    subKegiatan: d.sub_kegiatan || d.subKegiatan || '-',
+    uraian: d.uraian || d.nama_rekening || '-',
+    pagu: d.pagu || d.jumlah || 0,
+  }));
+
+  if (!aiKey) {
+    return {
+      usedAi: false,
+      text:
+        '💡 *AI_API_KEY* belum diset di `bot-service/.env`, sehingga saya hanya bisa mencocokkan kata kunci sederhana.\n' +
+        'Silakan salin OpenAI API Key Anda ke `bot-service/.env` agar bot bisa menganalisis konteks acara secara cerdas.',
+      matchedKodes: compactSirup.slice(0, 3).map((s) => String(s.kodeRup)).filter(Boolean),
+    };
+  }
+
+  try {
+    const { data } = await axios.post(
+      aiUrl,
+      {
+        model: cfg.model || 'gpt-4o-mini',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Anda adalah Asisten Ahli PBJ Pemerintah (PBJv1). Berdasarkan daftar paket SIRUP dan akun DPA berikut, rekomendasikan Kegiatan/Sub Kegiatan, No. SIRUP, dan anggaran yang paling relevan dengan pertanyaan user. Jawab ringkas, jelas, humanis dalam Bahasa Indonesia, dan sebutkan kode RUP yang cocok.',
+          },
+          {
+            role: 'user',
+            content: `Pertanyaan user: "${question}"\n\nDaftar SIRUP:\n${JSON.stringify(compactSirup)}\n\nDaftar DPA:\n${JSON.stringify(compactDpa)}`,
+          },
+        ],
+      },
+      { headers: { Authorization: `Bearer ${aiKey}` }, timeout: 20000 }
+    );
+    const reply = data?.choices?.[0]?.message?.content?.trim() || 'Belum ada rekomendasi yang cocok.';
+    const matchedKodes = compactSirup
+      .map((s) => String(s.kodeRup))
+      .filter((k) => k && reply.includes(k))
+      .slice(0, 3);
+    return { usedAi: true, text: reply, matchedKodes };
+  } catch (err) {
+    return {
+      usedAi: false,
+      text: `⚠️ Gagal menghubungi AI (${err.message}). Berikut beberapa paket SIRUP yang tersedia:`,
+      matchedKodes: compactSirup.slice(0, 3).map((s) => String(s.kodeRup)).filter(Boolean),
+    };
+  }
+}
+
+module.exports = { detectIntent, TOOLS, askAiActivityRecommendation };
