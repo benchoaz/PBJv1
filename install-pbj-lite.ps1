@@ -129,6 +129,25 @@ Ensure-WingetPackage -CommandName "node" -WingetId "OpenJS.NodeJS.LTS" -DisplayN
 Ensure-WingetPackage -CommandName "python" -WingetId "Python.Python.3.11" -DisplayName "Python 3.11"
 Ensure-GoPortable
 
+# Sinkronkan kode terbaru dari Git (jika terhubung ke internet & merupakan repo Git)
+if (Test-Path "$RepoDir\.git") {
+    Write-Host "  Memeriksa pembaruan kode terbaru (git pull)..." -ForegroundColor DarkYellow
+    Push-Location $RepoDir
+    try {
+        $branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
+        if ($branch) {
+            & git pull --ff-only origin $branch 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  [OK] Kode terbaru sudah disinkronkan." -ForegroundColor Green
+            } else {
+                Write-Host "  [INFO] Melewati sinkronisasi Git (offline atau ada perubahan lokal)." -ForegroundColor DarkYellow
+            }
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 # 2. Siapkan .env
 Write-Host "[2/6] Menyiapkan konfigurasi .env..." -ForegroundColor Yellow
 $envPath = "$RepoDir\.env"
