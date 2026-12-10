@@ -89,18 +89,28 @@ function scoreBankDpaAccount(acc, selectedPack, namaAcara, areAccountsCompatible
     sourceText.split(/[\s/.,()_-]+/).filter(w => w.length > 2 && !stopWords.has(w))
   ));
 
+  // Normalisasi singkatan umum sebelum tokenisasi nama Sub Kegiatan
+  const normalizeAbbr = (text) => String(text || '')
+    .toLowerCase()
+    .replace(/\bpemel\.?\b/g, 'pemeliharaan')
+    .replace(/\bpeng\.?\b/g, 'pengadaan')
+    .replace(/\bops\.?\b/g, 'operasional')
+    .replace(/\badm\.?\b/g, 'administrasi')
+    .replace(/\bkeg\.?\b/g, 'kegiatan')
+    .replace(/\bperleng\.?\b/g, 'perlengkapan')
+    .replace(/\bperal\.?\b/g, 'peralatan');
+
   // Extract explicit "pada sub giat <nama>" from SiRUP packName if present
   const subGiatPhraseMatch = (selectedPack?.packName || '').match(/(?:pada\s+sub\s*(?:giat|kegiatan)|sub\s*(?:giat|kegiatan))\s+(.+?)(?:\(|$)/i);
   const sirupSubNameTokens = Array.from(new Set(
-    (subGiatPhraseMatch ? subGiatPhraseMatch[1] : `${selectedPack?.sub_kegiatan || ''} ${selectedPack?.kegiatan || ''}`)
-      .toLowerCase()
+    normalizeAbbr(subGiatPhraseMatch ? subGiatPhraseMatch[1] : `${selectedPack?.sub_kegiatan || ''} ${selectedPack?.kegiatan || ''}`)
       .split(/[\s/.,()_-]+/)
       .filter(w => w.length > 2 && !stopWords.has(w))
   ));
 
   let subNameMatched = false;
   if (sirupSubNameTokens.length > 0 && acc.sub_kegiatan) {
-    const accSubLower = acc.sub_kegiatan.toLowerCase();
+    const accSubLower = normalizeAbbr(acc.sub_kegiatan);
     const subHits = sirupSubNameTokens.filter(t => accSubLower.includes(t)).length;
     const minRequired = Math.min(sirupSubNameTokens.length, Math.max(2, Math.ceil(sirupSubNameTokens.length * 0.6)));
     if (subHits >= minRequired) {
@@ -904,14 +914,27 @@ export default function Step2UploadDPA() {
                         uraian: firstRek.uraian || '',
                       }, selectedPack, namaAcara, areAccountsCompatible);
                       const hasSubMatch = scoreCheck.reasons.includes('Cocok Sub Kegiatan') || scoreCheck.reasons.includes('Cocok Kegiatan') || scoreCheck.reasons.includes('Cocok Nama Kegiatan');
+                      const hasStrongFallback = scoreCheck.reasons.includes('Cocok MAK') && scoreCheck.reasons.includes('Pagu Sama') && scoreCheck.reasons.includes('Cocok Uraian');
 
-                      if (subCodeMismatch || (!sirupCodes.subCode && !hasSubMatch)) {
+                      if (subCodeMismatch) {
                         throw new Error(
                           `Upload DPA ditolak: Sub Kegiatan pada DPA yang diunggah tidak sesuai dengan paket SiRUP yang dipilih.\n\n` +
                           `• Paket SiRUP (${selectedPack.kodeRup || selectedPack.kode_rup || '-'}): ${selectedPack.sub_kegiatan || selectedPack.packName || '-'}\n` +
                           `• DPA Diunggah: ${result.sub_kegiatan || result.kegiatan || '-'}\n\n` +
                           `Pastikan Anda mengunggah dokumen DPA yang sesuai dengan Sub Kegiatan pada paket SiRUP tersebut.`
                         );
+                      }
+
+                      if (!sirupCodes.subCode && !hasSubMatch && !hasStrongFallback) {
+                        const lanjut = window.confirm(
+                          `Peringatan: Paket SiRUP tidak memiliki kode Sub Kegiatan dan nama kegiatannya belum tentu sama dengan DPA yang diunggah.\n\n` +
+                          `• Paket SiRUP (${selectedPack.kodeRup || selectedPack.kode_rup || '-'}): ${selectedPack.sub_kegiatan || selectedPack.packName || '-'}\n` +
+                          `• DPA Diunggah: ${result.sub_kegiatan || result.kegiatan || '-'}\n\n` +
+                          `Klik OK jika Anda yakin ini adalah kegiatan yang sama dan ingin tetap melanjutkan.`
+                        );
+                        if (!lanjut) {
+                          throw new Error('Upload DPA dibatalkan oleh pengguna karena Sub Kegiatan tidak cocok.');
+                        }
                       }
                     }
                     
